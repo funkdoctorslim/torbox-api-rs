@@ -104,7 +104,7 @@ async fn test_rss_get_feeds_and_items() {
         .mock("GET", "/v1/api/rss/getfeeds")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Feeds","data":[{"id":77,"name":"Linux Feeds","url":"https://feed.example.com","type":"webdl","torrent_seeding":3,"active":true}]}"#)
+        .with_body(r#"{"success":true,"detail":"Feeds","data":[{"id":77,"created_at":"2026-03-10T00:00:00Z","last_checked":"2026-03-10T01:00:00Z","name":"Linux Feeds","url":"https://feed.example.com","source":"https://feed.example.com/source","type":"webdl","torrent_seeding":3,"status":"active","state":"idle"}]}"#)
         .create_async()
         .await;
 
@@ -112,7 +112,7 @@ async fn test_rss_get_feeds_and_items() {
         .mock("GET", "/v1/api/rss/getfeeditems?rss_feed_id=77")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Feed items","data":[{"id":1,"title":"Ubuntu 24.04","link":"https://torrent.example.com/ubuntu.torrent"}]}"#)
+        .with_body(r#"{"success":true,"detail":"Feed items","data":[{"id":1,"created_at":"2026-03-10T02:30:13Z","rss_name":"Linux Feeds","rss_url":"https://feed.example.com","ignored":false,"downloaded":true,"link":"https://download.example.com/file","name":"Ubuntu 24.04","status":"downloaded","status_message":"Done","seed_torrents":0,"type":"webdl"}]}"#)
         .create_async()
         .await;
 
@@ -128,10 +128,13 @@ async fn test_rss_get_feeds_and_items() {
     assert_eq!(feeds[0].id, RssFeedId(77));
     assert_eq!(feeds[0].rss_type.as_deref(), Some("webdl"));
     assert_eq!(feeds[0].torrent_seeding, Some(RssTorrentSeeding::Never));
+    assert_eq!(feeds[0].status.as_deref(), Some("active"));
 
     let items = client.rss().items(RssFeedId(77)).await.unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].title.as_deref(), Some("Ubuntu 24.04"));
+    assert_eq!(items[0].name.as_deref(), Some("Ubuntu 24.04"));
+    assert_eq!(items[0].item_type.as_deref(), Some("webdl"));
+    assert_eq!(items[0].downloaded, Some(true));
 
     mock_feeds.assert_async().await;
     mock_items.assert_async().await;
