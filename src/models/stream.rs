@@ -148,8 +148,14 @@ impl fmt::Debug for StreamDetails {
             .field("stream_type", &self.stream_type)
             .field("region", &self.region)
             .field("domain", &self.domain.as_ref().map(|_| "[REDACTED]"))
-            .field("user_token", &self.user_token.as_ref().map(|_| "[REDACTED]"))
-            .field("webdav_url", &self.webdav_url.as_ref().map(|_| "[REDACTED]"))
+            .field(
+                "user_token",
+                &self.user_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "webdav_url",
+                &self.webdav_url.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("hls_url", &self.hls_url.as_ref().map(|_| "[REDACTED]"))
             .field(
                 "presigned_token",
@@ -195,7 +201,10 @@ impl fmt::Debug for StreamInfo {
             .field("subtitle_index", &self.subtitle_index)
             .field("audio_index", &self.audio_index)
             .field("resolution_index", &self.resolution_index)
-            .field("file_token", &self.file_token.as_ref().map(|_| "[REDACTED]"))
+            .field(
+                "file_token",
+                &self.file_token.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
             .field("is_transcoding", &self.is_transcoding)
             .field("needs_transcoding", &self.needs_transcoding)
