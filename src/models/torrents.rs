@@ -5,6 +5,14 @@ use std::str::FromStr;
 
 use crate::models::id::{FileId, QueuedId, TorrentId};
 
+fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
 /// Seeding policy options for created torrents.
 ///
 /// * `1` (`Auto`) - Automatic / default seeding behavior based on user settings.
@@ -158,7 +166,7 @@ pub struct Torrent {
     pub expires_at: Option<String>,
     #[serde(default)]
     pub download_present: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub files: Vec<TorrentFile>,
     pub download_path: Option<String>,
     #[serde(default)]
