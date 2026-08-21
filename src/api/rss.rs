@@ -16,15 +16,15 @@ impl<'a> Rss<'a> {
     }
 
     /// Add a new RSS feed to the account (`POST /v1/api/rss/addrss`).
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, req))]
     pub async fn add(&self, req: AddRssRequest) -> Result<()> {
         let http_req = self.http.post("rss/addrss")?.json(&req);
         self.http.execute_empty(http_req).await
     }
 
-    /// Control an RSS feed (scan, delete, toggle) (`POST /v1/api/rss/controlrss`).
+    /// Control an RSS feed (update, delete, resume, pause) (`POST /v1/api/rss/controlrss`).
     ///
-    /// Correctly sends `rss_feed_id` per TorBox API contract.
+    /// Sends `rss_feed_id` and the documented operation value.
     #[tracing::instrument(skip(self))]
     pub async fn control(&self, rss_feed_id: RssFeedId, action: RssControlAction) -> Result<()> {
         #[derive(Serialize)]
@@ -41,7 +41,7 @@ impl<'a> Rss<'a> {
     }
 
     /// Modify settings for an existing RSS feed (`POST /v1/api/rss/modifyrss`).
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, req))]
     pub async fn modify(&self, req: ModifyRssRequest) -> Result<()> {
         let http_req = self.http.post("rss/modifyrss")?.json(&req);
         self.http.execute_empty(http_req).await
@@ -60,6 +60,8 @@ impl<'a> Rss<'a> {
     }
 
     /// Retrieve a single RSS feed by ID (`GET /v1/api/rss/getfeeds?id=...`).
+    ///
+    /// TorBox documents this endpoint as returning an array even when `id` is supplied.
     #[tracing::instrument(skip(self))]
     pub async fn get(&self, id: RssFeedId) -> Result<Option<RssFeed>> {
         let list = self.list(Some(id)).await?;
