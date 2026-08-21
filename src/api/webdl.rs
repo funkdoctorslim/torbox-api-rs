@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
@@ -41,32 +41,17 @@ impl<'a> WebDl<'a> {
     }
 
     /// Retrieve a specific web download by its ID (`GET /v1/api/webdl/mylist?id=...`).
+    ///
+    /// Decodes the documented single-object response strictly.
     #[tracing::instrument(skip(self))]
     pub async fn get(&self, id: WebDownloadId, bypass_cache: bool) -> Result<WebDownload> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum OneOrMany<T> {
-            One(T),
-            Many(Vec<T>),
-        }
-
         let mut url = self.http.url("webdl/mylist")?;
         url.query_pairs_mut()
             .append_pair("id", &id.get().to_string())
             .append_pair("bypass_cache", &bypass_cache.to_string());
 
         let req = self.http.get_url(url);
-        let res: OneOrMany<WebDownload> = self.http.execute_json(req).await?;
-        match res {
-            OneOrMany::One(d) => Ok(d),
-            OneOrMany::Many(mut list) => {
-                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
-                    status: reqwest::StatusCode::OK,
-                    message: format!("Web download with ID {id} not found in response list"),
-                    body: None,
-                })
-            }
-        }
+        self.http.execute_json(req).await
     }
 
     /// Create a new web download synchronously (`POST /v1/api/webdl/createwebdownload`).

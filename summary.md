@@ -1,131 +1,180 @@
-# TorBox Rust SDK Second-Pass Correctness Audit Report (`torbox-api-rs`)
+# TorBox Rust SDK Final Hardening Report (`torbox-api-rs`)
 
 ## Executive Summary
 
-A comprehensive second-pass audit and correctness fix of `torbox-api-rs` has been completed. All endpoint contracts were verified directly against the authoritative TorBox OpenAPI v1 specification (`https://api.torbox.app/openapi.json` / `api-docs/openapi.json`) and Postman collection samples (`api-docs/Main API.postman_collection-updated.json`).
-
-All application-level convenience workflows (`download_torrent_one_shot`, `download_webdl_one_shot`, `OneShotOptions`, `OneShotDownload`, `CleanupStatus`) were completely removed to keep the library strictly focused on primitive TorBox API operations.
+The final surgical hardening pass for `torbox-api-rs` has been completed. All endpoint contracts, parameter encodings, type mappings, and secret safety guarantees have been independently checked and hardened against the authoritative TorBox OpenAPI specification (`api-docs/openapi.json`) and Postman collection documentation (`api-docs/Main API.postman_collection-updated.json`).
 
 ---
 
-## Contract Matrix & Verified Endpoint Mappings
+## 1. Contract Bugs Found & Fixed
 
-| Namespace | Rust Method | HTTP Method | Exact API Path | Auth | Query Parameters | Body Encoding | Body Fields | Response `data` Shape |
-|---|---|---|---|---|---|---|---|---|
-| General | `stats()` | GET | `/v1/api/stats` | None | None | None | None | Object (`Stats`: `total_users`, `total_servers`, etc.) |
-| General | `thirty_day_stats()` | GET | `/v1/api/stats/30days` | None | None | None | None | Object (`ThirtyDayStats`) |
-| General | `status()` | GET | `/` | None | None | None | None | Null (`success: true`) |
-| General | `changelogs_json()` | GET | `/v1/api/changelogs/json` | None | None | None | None | Array of objects (`Vec<ChangelogEntry>`) |
-| General | `changelogs_rss()` | GET | `/v1/api/changelogs/rss` | None | None | None | None | Raw String (XML RSS text) |
-| General | `speedtest(opts)` | GET | `/v1/api/speedtest` | None | `user_ip`, `region`, `test_length` | None | None | Array of objects (`Vec<SpeedtestFile>`) |
-| User | `me(include_settings)` | GET | `/v1/api/user/me` | Bearer | `settings` (bool) | None | None | Object (`UserProfile`) |
-| User | `stats(opts)` | GET | `/v1/api/user/stats` | Bearer | `general`, `bandwidth`, `bandwidth_grouping` | None | None | Object (`UserStats` with nested `general` & `bandwidth`) |
-| User | `refresh_token(session_token)` | POST | `/v1/api/user/refreshtoken` | Bearer | None | JSON | `session_token` | String (new API key) |
-| User | `add_referral(code)` | POST | `/v1/api/user/addreferral` | Bearer | `referral` (string) | None | None | Null (`success: true`) |
-| User | `get_confirmation()` | GET | `/v1/api/user/getconfirmation` | Bearer | None | None | None | Null (`success: true`) |
-| User | `referral_data()` | GET | `/v1/api/user/referraldata` | Bearer | None | None | None | Object (`ReferralData`) |
-| User | `subscriptions()` | GET | `/v1/api/user/subscriptions` | Bearer | None | None | None | Array of objects (`Vec<UserSubscription>`) |
-| User | `transactions()` | GET | `/v1/api/user/transactions` | Bearer | None | None | None | Array of objects (`Vec<UserTransaction>`) |
-| User | `transaction_pdf(id)` | GET | `/v1/api/user/transaction/pdf` | Bearer | `transaction_id` | None | None | Raw Bytes (PDF binary) |
-| User | `edit_settings(settings)` | PUT | `/v1/api/user/settings/editsettings` | Bearer | None | JSON | `UserSettings` (`BaseSettingsModel`) | Null (`success: true`) |
-| User | `delete_account(session_token, code)` | DELETE | `/v1/api/user/deleteme` | Bearer | None | JSON | `session_token`, `confirmation_code` | Null (`success: true`) |
-| User | `device_auth_start(app)` | GET | `/v1/api/user/auth/device/start` | None | `app` | None | None | Object (`DeviceAuthStartResponse`) |
-| User | `device_auth_token(device_code)` | POST | `/v1/api/user/auth/device/token` | None | None | JSON | `device_code` | Object (`DeviceTokenResponse`) |
-| Torrents | `create(req)` | POST | `/v1/api/torrents/createtorrent` | Bearer | None | multipart/form-data | `file` or `magnet`, `seed`, `allow_zip`, `name`, `as_queued`, `add_only_if_cached` | Object (`CreateTorrentResponse`) |
-| Torrents | `async_create(req)` | POST | `/v1/api/torrents/asynccreatetorrent` | Bearer | None | multipart/form-data | `file` or `magnet`, `seed`, `allow_zip`, `name`, `as_queued`, `add_only_if_cached` | Null (`success: true`, `data: null`) |
-| Torrents | `control(target, action)` | POST | `/v1/api/torrents/controltorrent` | Bearer | None | JSON | `torrent_id`, `operation`, `all` | Null (`success: true`) |
-| Torrents | `request_download(id, opts)` | GET | `/v1/api/torrents/requestdl` | None (token query) | `token`, `torrent_id`, `file_id`, `zip_link`, `user_ip`, `redirect`, `append_name` | None | None | String (URL) or 3xx Redirect Location |
-| Torrents | `list(opts)` | GET | `/v1/api/torrents/mylist` | Bearer | `bypass_cache`, `offset`, `limit` | None | None | Array of objects (`Vec<Torrent>`) |
-| Torrents | `get(id, bypass_cache)` | GET | `/v1/api/torrents/mylist` | Bearer | `id`, `bypass_cache` | None | None | Object (`Torrent`) |
-| Torrents | `check_cached(hashes, list_files)` | POST | `/v1/api/torrents/checkcached` | Bearer | `format=object`, `list_files` | JSON | `hashes` | Object (Hash -> Cache Info) |
-| Torrents | `export_magnet(id)` | GET | `/v1/api/torrents/exportdata` | Bearer | `torrent_id`, `type=magnet` | None | None | String (magnet URI) |
-| Torrents | `export_torrent_file(id)` | GET | `/v1/api/torrents/exportdata` | Bearer | `torrent_id`, `type=file` | None | None | Raw Bytes (`.torrent` binary file) |
-| Torrents | `magnet_to_file(magnet)` | POST | `/v1/api/torrents/magnettofile` | None | None | JSON | `magnet` | Raw Bytes (`.torrent` binary file) |
-| Torrents | `edit(req)` | PUT | `/v1/api/torrents/edittorrent` | Bearer | None | JSON | `torrent_id`, `name`, `tags`, `alternative_hashes`, `airlocked` | Null (`success: true`) |
-| Torrents | `info(hash, timeout, cache_lookup)` | GET | `/v1/api/torrents/torrentinfo` | None | `hash`, `timeout`, `use_cache_lookup` | None | None | Object (`TorrentInfo`) |
-| WebDl | `create(req)` | POST | `/v1/api/webdl/createwebdownload` | Bearer | None | application/x-www-form-urlencoded | `link`, `password`, `name`, `as_queued`, `add_only_if_cached` | Object (`CreateWebDownloadResponse`) |
-| WebDl | `async_create(req)` | POST | `/v1/api/webdl/asynccreatewebdownload` | Bearer | None | application/x-www-form-urlencoded | `link`, `password`, `name`, `as_queued`, `add_only_if_cached` | Null (`success: true`, `data: null`) |
-| WebDl | `control(target, action)` | POST | `/v1/api/webdl/controlwebdownload` | Bearer | None | JSON | `webdl_id`, `operation`, `all` | Null (`success: true`) |
-| WebDl | `request_download(id, opts)` | GET | `/v1/api/webdl/requestdl` | None (token query) | `token`, `web_id`, `file_id`, `zip_link`, `user_ip`, `redirect`, `append_name` | None | None | String (URL) or 3xx Redirect Location |
-| WebDl | `list(opts)` | GET | `/v1/api/webdl/mylist` | Bearer | `bypass_cache`, `offset`, `limit` | None | None | Array of objects (`Vec<WebDownload>`) |
-| WebDl | `get(id, bypass_cache)` | GET | `/v1/api/webdl/mylist` | Bearer | `id`, `bypass_cache` | None | None | Object (`WebDownload`) |
-| WebDl | `check_cached(hashes, list_files)` | POST | `/v1/api/webdl/checkcached` | Bearer | `format=object`, `list_files` | JSON | `hashes` | Object (Hash -> Cache Info) |
-| WebDl | `hosters()` | GET | `/v1/api/webdl/hosters` | None | None | None | None | Array of objects (`Vec<HosterInfo>`) |
-| WebDl | `edit(req)` | PUT | `/v1/api/webdl/editwebdownload` | Bearer | None | JSON | `webdl_id`, `name`, `tags`, `alternative_hashes`, `airlocked` | Null (`success: true`) |
-| Usenet | `create(req)` | POST | `/v1/api/usenet/createusenetdownload` | Bearer | None | multipart/form-data | `link` or `file`, `name`, `password`, `post_processing`, `as_queued`, `add_only_if_cached` | Object (`CreateUsenetResponse`) |
-| Usenet | `async_create(req)` | POST | `/v1/api/usenet/asynccreateusenetdownload` | Bearer | None | multipart/form-data | `link` or `file`, `name`, `password`, `post_processing`, `as_queued`, `add_only_if_cached` | Null (`success: true`, `data: null`) |
-| Usenet | `control(target, action)` | POST | `/v1/api/usenet/controlusenetdownload` | Bearer | None | JSON | `usenet_id`, `operation`, `all` | Null (`success: true`) |
-| Usenet | `request_download(id, opts)` | GET | `/v1/api/usenet/requestdl` | None (token query) | `token`, `usenet_id`, `file_id`, `zip_link`, `user_ip`, `redirect`, `append_name` | None | None | String (URL) or 3xx Redirect Location |
-| Usenet | `list(opts)` | GET | `/v1/api/usenet/mylist` | Bearer | `bypass_cache`, `offset`, `limit` | None | None | Array of objects (`Vec<UsenetDownload>`) |
-| Usenet | `get(id, bypass_cache)` | GET | `/v1/api/usenet/mylist` | Bearer | `id`, `bypass_cache` | None | None | Object (`UsenetDownload`) |
-| Usenet | `check_cached(hashes, list_files)` | POST | `/v1/api/usenet/checkcached` | Bearer | `format=object`, `list_files` | JSON | `hashes` | Object (Hash -> Cache Info) |
-| Usenet | `edit(req)` | PUT | `/v1/api/usenet/editusenetdownload` | Bearer | None | JSON | `usenet_download_id`, `name`, `tags`, `alternative_hashes`, `airlocked` | Null (`success: true`) |
-| Usenet | `provider_connection()` | GET | `/v1/api/usenet/provider/connection` | None | None | None | None | Object (`UsenetConnectionInfo`) |
-| Usenet | `provider_account()` | GET | `/v1/api/usenet/provider/account` | Bearer | None | None | None | Object (`UsenetAccountInfo`) |
-| Usenet | `provider_reset_password()` | POST | `/v1/api/usenet/provider/account/resetpw` | Bearer | None | None | None | Object (`UsenetResetPasswordResponse`) |
-| Queued | `list(opts)` | GET | `/v1/api/queued/getqueued` | Bearer | `bypass_cache`, `id`, `offset`, `limit`, `type` | None | None | Array of objects (`Vec<QueuedItem>`) |
-| Queued | `control(target, action)` | POST | `/v1/api/queued/controlqueued` | Bearer | None | JSON | `queued_id`, `operation`, `all` | Null (`success: true`) |
-| RSS | `add(req)` | POST | `/v1/api/rss/addrss` | Bearer | None | JSON | `AddRssRequest` | Null (`success: true`) |
-| RSS | `control(id, action)` | POST | `/v1/api/rss/controlrss` | Bearer | None | JSON | `rss_feed_id`, `operation` | Null (`success: true`) |
-| RSS | `modify(req)` | POST | `/v1/api/rss/modifyrss` | Bearer | None | JSON | `ModifyRssRequest` | Null (`success: true`) |
-| RSS | `list(id)` | GET | `/v1/api/rss/getfeeds` | Bearer | `id` | None | None | Array of objects (`Vec<RssFeed>`) |
-| RSS | `items(feed_id)` | GET | `/v1/api/rss/getfeeditems` | Bearer | `rss_feed_id` | None | None | Array of objects (`Vec<RssFeedItem>`) |
-| Notifications | `list()` | GET | `/v1/api/notifications/mynotifications` | Bearer | None | None | None | Array of objects (`Vec<Notification>`) |
-| Notifications | `clear_all()` | POST | `/v1/api/notifications/clear` | Bearer | None | None | None | Null (`success: true`) |
-| Notifications | `clear_one(id)` | POST | `/v1/api/notifications/clear/{id}` | Bearer | Path: `id` | None | None | Null (`success: true`) |
-| Notifications | `send_test()` | POST | `/v1/api/notifications/test` | Bearer | None | None | None | Null (`success: true`) |
-| Notifications | `feed_rss()` | GET | `/v1/api/notifications/rss` | None (token query) | `token` | None | None | Raw String (XML RSS text) |
-| Stream | `create_stream(id, opts)` | GET | `/v1/api/stream/createstream` | Bearer | `id`, `file_id`, `type`, `chosen_subtitle_index`, etc. | None | None | Object (`StreamDetails`) |
-| Stream | `get_stream_data(presigned_token, opts)` | GET | `/v1/api/stream/getstreamdata` | Bearer (token query) | `token`, `presigned_token`, `chosen_subtitle_index`, etc. | None | None | Object (`StreamInfo`) |
-| Integrations | `list_jobs()` | GET | `/v1/api/integration/jobs` | Bearer | None | None | None | Array of objects (`Vec<IntegrationJob>`) |
-| Integrations | `get_job(id)` | GET | `/v1/api/integration/job/{job_id}` | Bearer | Path: `job_id` | None | None | Object (`IntegrationJob`) |
-| Integrations | `get_jobs_by_hash(hash)` | GET | `/v1/api/integration/jobs/{hash}` | Bearer | Path: `hash` | None | None | Array of objects (`Vec<IntegrationJob>`) |
-| Integrations | `cancel_job(id)` | DELETE | `/v1/api/integration/job/{job_id}` | Bearer | Path: `job_id` | None | None | Null (`success: true`) |
-| Integrations | `export_1fichier(req)` | POST | `/v1/api/integration/1fichier` | Bearer | None | JSON | `ExportTo1FichierRequest` | Object |
-| Integrations | `export_dropbox(req)` | POST | `/v1/api/integration/dropbox` | Bearer | None | JSON | `ExportToDropboxRequest` | Object |
-| Integrations | `export_gofile(req)` | POST | `/v1/api/integration/gofile` | Bearer | None | JSON | `ExportToGofileRequest` | Object |
-| Integrations | `export_google_drive(req)` | POST | `/v1/api/integration/googledrive` | Bearer | None | JSON | `ExportToGoogleDriveRequest` | Object |
-| Integrations | `export_onedrive(req)` | POST | `/v1/api/integration/onedrive` | Bearer | None | JSON | `ExportToOneDriveRequest` | Object |
-| Integrations | `export_pixeldrain(req)` | POST | `/v1/api/integration/pixeldrain` | Bearer | None | JSON | `ExportToPixeldrainRequest` | Object |
-| Integrations | `oauth_me()` | GET | `/v1/api/integration/oauth/me` | Bearer | None | None | None | Object |
-| Integrations | `oauth_register(provider, req)` | POST | `/v1/api/integration/oauth/{provider}/register` | Bearer | Path: `provider` | JSON | `OAuthRegisterRequest` | Null (`success: true`) |
-| Integrations | `oauth_unregister(provider)` | DELETE | `/v1/api/integration/oauth/{provider}/unregister` | Bearer | Path: `provider` | None | None | Null (`success: true`) |
-| Integrations | `discord_linked_roles(req)` | POST | `/v1/api/integration/oauth/discord/linked_roles` | Bearer | None | JSON | `DiscordLinkedRolesRequest` | Null (`success: true`) |
-| Vendors | `get_account()` | GET | `/v1/api/vendors/account` | Bearer | None | None | None | Object (`VendorAccount`) |
-| Vendors | `get_user_account(user_auth_id)` | GET | `/v1/api/vendors/getaccount` | Bearer | `user_auth_id` | None | None | Object (`VendorUser`) |
-| Vendors | `list_accounts()` | GET | `/v1/api/vendors/getaccounts` | Bearer | None | None | None | Array of objects (`Vec<VendorUser>`) |
-| Vendors | `refresh()` | PATCH | `/v1/api/vendors/refresh` | Bearer | None | None | None | Null (`success: true`) |
-| Vendors | `register(req)` | POST | `/v1/api/vendors/register` | Bearer | None | application/x-www-form-urlencoded | `vendor_name`, `vendor_url` | Null (`success: true`) |
-| Vendors | `register_user(req)` | POST | `/v1/api/vendors/registeruser` | Bearer | None | application/x-www-form-urlencoded | `user_email` | Null (`success: true`) |
-| Vendors | `remove_user(user_auth_id)` | DELETE | `/v1/api/vendors/removeuser` | Bearer | `user_auth_id` | None | None | Null (`success: true`) |
-| Vendors | `update_account(req)` | PUT | `/v1/api/vendors/updateaccount` | Bearer | None | application/x-www-form-urlencoded | `vendor_name`, `vendor_url` | Null (`success: true`) |
+1. **`SeedPolicy` Mapping Fixed**:
+   - Corrected torrent seeding integer values:
+     - `SeedPolicy::Auto` &rarr; `1`
+     - `SeedPolicy::Seed` &rarr; `2`
+     - `SeedPolicy::DoNotSeed` &rarr; `3`
+   - Removed `Custom(i64)` open escape hatch. Closed enum strictly enforces the API contract.
+   - Added multipart regex tests verifying `name="seed"\r\n\r\n1`, `2`, and `3`.
+
+2. **Removed Unsupported Usenet Action**:
+   - Removed invalid `UsenetAction::Reannounce`.
+   - Verified valid closed set: `Pause`, `Resume`, `Delete`.
+
+3. **Typed Usenet Post-Processing**:
+   - Replaced raw `Option<i64>` with strongly typed `UsenetPostProcessing` enum:
+     - `Default` &rarr; `-1`
+     - `None` &rarr; `0`
+     - `Repair` &rarr; `1`
+     - `RepairAndUnpack` &rarr; `2`
+     - `RepairUnpackAndDelete` &rarr; `3`
+   - Verified with multipart contract tests.
+
+4. **Strict `get()` Single-Object Decoding**:
+   - Removed untagged `OneOrMany<T>` and `list.pop()` workarounds across `torrents().get()`, `webdl().get()`, and `usenet().get()`.
+   - All `get()` methods now strictly deserialize single object structures. An unexpected array payload triggers a deserialization error rather than silent fallback.
+
+5. **Empty Success Responses (`204 No Content` / Empty Body)**:
+   - `execute_empty()` explicitly accepts `204 No Content` and empty 2xx bodies alongside standard `{"success": true, "data": null}` envelopes.
 
 ---
 
-## Key Correctness Fixes Implemented
+## 2. Type-Safety Changes
 
-1. **General Namespace Corrections**:
-   - Mapped `/v1/api/stats`, root status `GET /` (`https://api.torbox.app/`), `/v1/api/stats/30days`, `/v1/api/changelogs/json`, `/v1/api/changelogs/rss`, and `/v1/api/speedtest`.
-2. **User Namespace Corrections**:
-   - `add_referral`: uses query parameter `referral` with empty POST body.
-   - `device_auth_start`: `GET /v1/api/user/auth/device/start?app=...`.
-   - `device_auth_token`: `POST /v1/api/user/auth/device/token` with JSON `{"device_code": "..."}`.
-   - `edit_settings`: `PUT /v1/api/user/settings/editsettings`.
-   - `refresh_token`: returns new API key string directly wrapped in `ApiKey`.
-   - `stats`: returns nested `general` and `bandwidth` models.
-3. **Async Creation Null Semantics**:
-   - `asynccreatetorrent`, `asynccreatewebdownload`, and `asynccreateusenetdownload` return `Result<()>` via `execute_empty()`, matching the API's `data: null` response.
-4. **Export Data & Magnet-to-File**:
-   - `export_magnet(id)` returns `Result<String>`.
-   - `export_torrent_file(id)` returns `Result<Vec<u8>>`.
-   - `magnet_to_file(magnet)` returns `Result<Vec<u8>>`.
-5. **Secret Redaction & Tracing Safety**:
-   - Redacted `Debug` implementations for `ApiKey`, `SessionToken`, `OAuthToken`, `UserSettings`, `DeviceTokenResponse`, `CreateWebDownloadRequest`, `CreateUsenetRequest`, `UsenetResetPasswordResponse`, and all cloud export request structs.
-   - Applied `#[tracing::instrument(skip(...))]` across all sensitive methods.
-   - Protected client construction against HTTP header injection/panics.
-6. **Download Link & Redirect Handling**:
-   - `execute_download_link()` strictly handles 3xx redirects via `Location` header or parses valid string JSON envelopes, returning `TorBoxError::UnexpectedResponse` on unexpected responses.
-7. **Complete Quality Gates**:
-   - 100% deterministic mock test suite (62 tests across 13 test files).
-   - Zero clippy warnings with `-D warnings`.
-   - GitHub Actions CI workflow configured in `.github/workflows/ci.yml`.
+1. **`TorrentInfo` & `TorrentInfoFile`**:
+   - Fully modeled `torrents().info()` response structure (`name`, `hash`, `size`, `trackers`, `seeds`, `peers`, `files`, and forward-compatible `extra`).
+2. **`StreamDetails` & `StreamType`**:
+   - Typed `stream().create_stream()` return type as `StreamDetails`.
+   - Replaced string slice with `StreamType` enum (`Torrent`, `Usenet`, `WebDownload`).
+3. **`BandwidthGrouping`**:
+   - Added `BandwidthGrouping` enum (`Hour`, `Day`, `Week`, `Month`) to `UserStatsOptions`.
+4. **`QueuedItemType`**:
+   - Added `QueuedItemType` enum (`Torrent`, `Usenet`, `WebDownload`) to `ListQueuedOptions`.
+
+---
+
+## 3. Secret-Safety & Logging Protections
+
+1. **Conservative Debug Implementations**:
+   - `TorrentSource`: `Magnet([REDACTED])` and `File { name, bytes_len }`.
+   - `CreateWebDownloadRequest`: `link: "[REDACTED]"` and `password: "[REDACTED]"`.
+   - `UsenetSource`: `Link([REDACTED])` and `File { name, bytes_len }`.
+   - `CreateUsenetRequest`: `password: "[REDACTED]"`.
+   - `AddRssRequest`: `url: "[REDACTED]"`.
+   - `ApiKey`, `SessionToken`, `OAuthToken`: custom redacted `Debug` (`TypeName([REDACTED])`) and `Display`.
+   - `UserSettings`: passwords and external service API keys redacted.
+   - `UsenetResetPasswordResponse`: generated password redacted.
+   - Cloud integration export structs: tokens and keys redacted.
+2. **Tracing Safety**:
+   - All sensitive request objects skipped via `#[tracing::instrument(skip(...))]`.
+
+---
+
+## 4. Intentionally Untyped `serde_json::Value` Endpoints
+
+| Method | Reason for `serde_json::Value` |
+|---|---|
+| `torrents().check_cached` | Open-ended map of hashes to dynamic cached status objects (`format=object`). |
+| `webdl().check_cached` | Open-ended map of hashes to dynamic cached status objects. |
+| `usenet().check_cached` | Open-ended map of hashes to dynamic cached status objects. |
+| `integrations().export_*` | Upstream OpenAPI schema defines empty object `{}` with no fixed properties across external cloud providers (1Fichier, Dropbox, Gofile, Google Drive, OneDrive, Pixeldrain). |
+| `integrations().oauth_me` | Upstream OpenAPI schema defines empty object `{}` for dynamic user connected OAuth integrations. |
+
+---
+
+## 5. Contract Matrix
+
+| Namespace | Method | Endpoint | Description |
+|---|---|---|---|
+| General | `GET` | `/v1/api/stats` | Server statistics |
+| General | `GET` | `/` | Root server status |
+| General | `GET` | `/v1/api/stats/30days` | 30-day stats |
+| General | `GET` | `/v1/api/changelogs/json` | Changelogs (JSON) |
+| General | `GET` | `/v1/api/changelogs/rss` | Changelogs (RSS XML) |
+| General | `GET` | `/v1/api/speedtest` | Speedtest endpoints |
+| User | `GET` | `/v1/api/user/me` | Profile & settings |
+| User | `GET` | `/v1/api/user/stats` | Usage statistics |
+| User | `POST` | `/v1/api/user/refreshtoken` | Refresh API key |
+| User | `POST` | `/v1/api/user/addreferral` | Add referral (query param) |
+| User | `GET` | `/v1/api/user/getconfirmation` | Confirmation email code |
+| User | `GET` | `/v1/api/user/referraldata` | Referral overview |
+| User | `GET` | `/v1/api/user/subscriptions` | Subscription list |
+| User | `GET` | `/v1/api/user/transactions` | Billing transactions |
+| User | `GET` | `/v1/api/user/transaction/pdf` | Invoice PDF |
+| User | `PUT` | `/v1/api/user/settings/editsettings` | Update settings |
+| User | `DELETE` | `/v1/api/user/deleteme` | Delete account |
+| User | `GET` | `/v1/api/user/auth/device/start` | Device auth start |
+| User | `POST` | `/v1/api/user/auth/device/token` | Device token exchange |
+| Torrents | `POST` | `/v1/api/torrents/createtorrent` | Add torrent (sync) |
+| Torrents | `POST` | `/v1/api/torrents/asynccreatetorrent` | Add torrent (async) |
+| Torrents | `GET` | `/v1/api/torrents/mylist` | List / get torrents |
+| Torrents | `POST` | `/v1/api/torrents/controltorrent` | Control torrents |
+| Torrents | `GET` | `/v1/api/torrents/requestdl` | Request download link |
+| Torrents | `POST` | `/v1/api/torrents/checkcached` | Check cached status |
+| Torrents | `GET` | `/v1/api/torrents/exportdata` | Export magnet / torrent |
+| Torrents | `POST` | `/v1/api/torrents/magnettofile` | Magnet to torrent file |
+| Torrents | `PUT` | `/v1/api/torrents/edittorrent` | Edit metadata / tags |
+| Torrents | `GET` | `/v1/api/torrents/torrentinfo` | Peer & metadata info |
+| WebDL | `POST` | `/v1/api/webdl/createwebdownload` | Create web download |
+| WebDL | `POST` | `/v1/api/webdl/asynccreatewebdownload` | Async web download |
+| WebDL | `GET` | `/v1/api/webdl/mylist` | List / get web downloads |
+| WebDL | `POST` | `/v1/api/webdl/controlwebdownload` | Control web download |
+| WebDL | `GET` | `/v1/api/webdl/requestdl` | Request download link |
+| WebDL | `POST` | `/v1/api/webdl/checkcached` | Check cached status |
+| WebDL | `GET` | `/v1/api/webdl/hosters` | List supported hosters |
+| WebDL | `PUT` | `/v1/api/webdl/editwebdownload` | Edit metadata / tags |
+| Usenet | `POST` | `/v1/api/usenet/createusenetdownload` | Create usenet download |
+| Usenet | `POST` | `/v1/api/usenet/asynccreateusenetdownload` | Async usenet download |
+| Usenet | `GET` | `/v1/api/usenet/mylist` | List / get usenet downloads |
+| Usenet | `POST` | `/v1/api/usenet/controlusenetdownload` | Control usenet download |
+| Usenet | `GET` | `/v1/api/usenet/requestdl` | Request download link |
+| Usenet | `POST` | `/v1/api/usenet/checkcached` | Check cached status |
+| Usenet | `PUT` | `/v1/api/usenet/editusenetdownload` | Edit metadata / tags |
+| Usenet | `GET` | `/v1/api/usenet/provider/connection` | News server connection |
+| Usenet | `GET` | `/v1/api/usenet/provider/account` | News server account |
+| Usenet | `POST` | `/v1/api/usenet/provider/account/resetpw` | Reset account password |
+| Queued | `GET` | `/v1/api/queued/getqueued` | List queued items |
+| Queued | `POST` | `/v1/api/queued/controlqueued` | Start / delete queued |
+| RSS | `POST` | `/v1/api/rss/addrss` | Add RSS feed |
+| RSS | `POST` | `/v1/api/rss/controlrss` | Scan / delete / toggle |
+| RSS | `POST` | `/v1/api/rss/modifyrss` | Modify RSS feed |
+| RSS | `GET` | `/v1/api/rss/getfeeds` | List / get RSS feeds |
+| RSS | `GET` | `/v1/api/rss/getfeeditems` | List RSS feed items |
+| Notifications | `GET` | `/v1/api/notifications/mynotifications` | List user alerts |
+| Notifications | `POST` | `/v1/api/notifications/clear` | Clear all alerts |
+| Notifications | `POST` | `/v1/api/notifications/clear/{id}` | Clear one alert |
+| Notifications | `POST` | `/v1/api/notifications/test` | Send test alert |
+| Notifications | `GET` | `/v1/api/notifications/rss` | Notifications RSS feed |
+| Stream | `GET` | `/v1/api/stream/createstream` | Initialize media stream |
+| Stream | `GET` | `/v1/api/stream/getstreamdata` | Streaming track data |
+| Integrations | `GET` | `/v1/api/integration/jobs` | List cloud export jobs |
+| Integrations | `GET` | `/v1/api/integration/job/{job_id}` | Get job status |
+| Integrations | `GET` | `/v1/api/integration/jobs/{hash}` | Get jobs by hash |
+| Integrations | `DELETE` | `/v1/api/integration/job/{job_id}` | Cancel cloud job |
+| Integrations | `POST` | `/v1/api/integration/1fichier` | Export to 1Fichier |
+| Integrations | `POST` | `/v1/api/integration/dropbox` | Export to Dropbox |
+| Integrations | `POST` | `/v1/api/integration/gofile` | Export to Gofile |
+| Integrations | `POST` | `/v1/api/integration/googledrive` | Export to Google Drive |
+| Integrations | `POST` | `/v1/api/integration/onedrive` | Export to OneDrive |
+| Integrations | `POST` | `/v1/api/integration/pixeldrain` | Export to Pixeldrain |
+| Integrations | `GET` | `/v1/api/integration/oauth/me` | User OAuth integrations |
+| Integrations | `POST` | `/v1/api/integration/oauth/{p}/register` | Register OAuth tokens |
+| Integrations | `DELETE` | `/v1/api/integration/oauth/{p}/unregister` | Unregister OAuth |
+| Integrations | `POST` | `/v1/api/integration/oauth/discord/linked_roles` | Sync Discord roles |
+| Vendors | `GET` | `/v1/api/vendors/account` | Vendor account details |
+| Vendors | `GET` | `/v1/api/vendors/getaccount` | Vendor user details |
+| Vendors | `GET` | `/v1/api/vendors/getaccounts` | List vendor users |
+| Vendors | `PATCH` | `/v1/api/vendors/refresh` | Refresh vendor user |
+| Vendors | `POST` | `/v1/api/vendors/register` | Register vendor |
+| Vendors | `POST` | `/v1/api/vendors/registeruser` | Register vendor user |
+| Vendors | `DELETE` | `/v1/api/vendors/removeuser` | Remove vendor user |
+| Vendors | `PUT` | `/v1/api/vendors/updateaccount` | Update vendor details |
+
+---
+
+## 6. Quality-Gate Results
+
+- `cargo fmt --all --check` &rarr; Passed (0 formatting diffs)
+- `cargo check --all-targets --all-features` &rarr; Passed (0 warnings)
+- `cargo test --all-targets --all-features` &rarr; Passed (73 tests passed, 0 failed, 0 ignored)
+- `cargo clippy --all-targets --all-features -- -D warnings` &rarr; Passed (0 clippy warnings)
+- `cargo doc --no-deps` &rarr; Passed (documentation built cleanly)

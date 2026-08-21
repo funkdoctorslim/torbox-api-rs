@@ -4,7 +4,11 @@ use torbox_api_rs::models::integrations::{
     DiscordLinkedRolesRequest, ExportToDropboxRequest, ExportToGoogleDriveRequest,
     OAuthRegisterRequest,
 };
-use torbox_api_rs::models::usenet::{CreateUsenetRequest, UsenetResetPasswordResponse};
+use torbox_api_rs::models::rss::{AddRssRequest, RssType};
+use torbox_api_rs::models::torrents::{CreateTorrentRequest, TorrentSource};
+use torbox_api_rs::models::usenet::{
+    CreateUsenetRequest, UsenetResetPasswordResponse, UsenetSource,
+};
 use torbox_api_rs::models::user::{DeviceTokenResponse, UserSettings};
 use torbox_api_rs::models::webdl::CreateWebDownloadRequest;
 
@@ -91,16 +95,42 @@ fn test_request_and_response_structs_debug_redaction() {
     assert!(!dev_debug.contains("device_access_token_secret"));
 
     // CreateWebDownloadRequest
-    let web_req = CreateWebDownloadRequest::new("https://example.com/file.zip")
-        .password("super_secret_file_pass");
+    let web_req = CreateWebDownloadRequest::new(
+        "https://signed-cdn.example.com/file.zip?signature=secret_sig_xyz",
+    )
+    .password("super_secret_file_pass");
     let web_debug = format!("{web_req:?}");
+    assert!(!web_debug.contains("secret_sig_xyz"));
     assert!(!web_debug.contains("super_secret_file_pass"));
 
-    // CreateUsenetRequest
+    // CreateUsenetRequest & UsenetSource
     let usenet_req =
-        CreateUsenetRequest::link("https://example.com/item.nzb").password("usenet_archive_pass");
+        CreateUsenetRequest::link("https://nzb.example.com/item.nzb?api_key=secret_nzb_key")
+            .password("usenet_archive_pass");
     let usenet_debug = format!("{usenet_req:?}");
+    assert!(!usenet_debug.contains("secret_nzb_key"));
     assert!(!usenet_debug.contains("usenet_archive_pass"));
+
+    let usenet_source = UsenetSource::Link("https://nzb.example.com/secret_url".to_string());
+    assert_eq!(format!("{usenet_source:?}"), "Link([REDACTED])");
+
+    // TorrentSource
+    let torrent_source =
+        TorrentSource::Magnet("magnet:?xt=urn:btih:xyz&passkey=secret_passkey".to_string());
+    assert_eq!(format!("{torrent_source:?}"), "Magnet([REDACTED])");
+
+    let torrent_req =
+        CreateTorrentRequest::magnet("magnet:?xt=urn:btih:xyz&passkey=secret_passkey");
+    assert!(!format!("{torrent_req:?}").contains("secret_passkey"));
+
+    // AddRssRequest
+    let rss_req = AddRssRequest::new(
+        "https://tracker.example.com/rss?passkey=secret_rss_key",
+        "My Feed",
+        RssType::Torrent,
+    );
+    let rss_debug = format!("{rss_req:?}");
+    assert!(!rss_debug.contains("secret_rss_key"));
 
     // UsenetResetPasswordResponse
     let reset_resp = UsenetResetPasswordResponse {

@@ -31,7 +31,7 @@ impl<'a> User<'a> {
 
     /// Retrieve detailed user usage statistics (`GET /v1/api/user/stats`).
     #[tracing::instrument(skip(self))]
-    pub async fn stats(&self, opts: UserStatsOptions<'_>) -> Result<UserStats> {
+    pub async fn stats(&self, opts: UserStatsOptions) -> Result<UserStats> {
         let mut url = self.http.url("user/stats")?;
         if let Some(general) = opts.general {
             url.query_pairs_mut()
@@ -43,7 +43,7 @@ impl<'a> User<'a> {
         }
         if let Some(grouping) = opts.bandwidth_grouping {
             url.query_pairs_mut()
-                .append_pair("bandwidth_grouping", grouping);
+                .append_pair("bandwidth_grouping", grouping.as_str());
         }
         let req = self.http.get_url(url);
         self.http.execute_json(req).await

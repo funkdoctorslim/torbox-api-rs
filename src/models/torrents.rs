@@ -6,37 +6,29 @@ use std::str::FromStr;
 use crate::models::id::{FileId, QueuedId, TorrentId};
 
 /// Seeding policy options for created torrents.
+///
+/// * `1` (`Auto`) - Automatic / default seeding behavior based on user settings.
+/// * `2` (`Seed`) - Seed the torrent.
+/// * `3` (`DoNotSeed`) - Do not seed the torrent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
 pub enum SeedPolicy {
-    /// Standard / auto seeding policy (1).
+    /// 1 = Automatic / default seeding policy.
+    #[serde(rename = "1")]
     Auto,
-    /// Do not seed (2).
+    /// 2 = Seed the torrent.
+    #[serde(rename = "2")]
+    Seed,
+    /// 3 = Do not seed the torrent.
+    #[serde(rename = "3")]
     DoNotSeed,
-    /// Seed indefinitely (3).
-    SeedIndefinitely,
-    /// Custom seeding integer value.
-    Custom(i64),
 }
 
 impl SeedPolicy {
     pub const fn as_i64(self) -> i64 {
         match self {
             Self::Auto => 1,
-            Self::DoNotSeed => 2,
-            Self::SeedIndefinitely => 3,
-            Self::Custom(v) => v,
-        }
-    }
-}
-
-impl From<i64> for SeedPolicy {
-    fn from(v: i64) -> Self {
-        match v {
-            1 => Self::Auto,
-            2 => Self::DoNotSeed,
-            3 => Self::SeedIndefinitely,
-            other => Self::Custom(other),
+            Self::Seed => 2,
+            Self::DoNotSeed => 3,
         }
     }
 }
@@ -224,14 +216,7 @@ pub enum TorrentSource {
 impl fmt::Debug for TorrentSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TorrentSource::Magnet(m) => {
-                // Redact query arguments in magnet to prevent leaking private tracker credentials
-                if let Some(pos) = m.find('&') {
-                    write!(f, "Magnet({}...)", &m[..pos])
-                } else {
-                    write!(f, "Magnet({m})")
-                }
-            }
+            TorrentSource::Magnet(_) => write!(f, "Magnet([REDACTED])"),
             TorrentSource::File { name, bytes } => {
                 write!(f, "File {{ name: {:?}, bytes_len: {} }}", name, bytes.len())
             }
@@ -279,8 +264,8 @@ impl CreateTorrentRequest {
     }
 
     /// Set seeding policy.
-    pub fn seed(mut self, seed: impl Into<SeedPolicy>) -> Self {
-        self.seed = Some(seed.into());
+    pub fn seed(mut self, seed: SeedPolicy) -> Self {
+        self.seed = Some(seed);
         self
     }
 
@@ -442,4 +427,28 @@ impl EditTorrentRequest {
         self.airlocked = Some(airlocked);
         self
     }
+}
+
+/// Torrent inspection metadata and peer details (`GET /v1/api/torrents/torrentinfo`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TorrentInfo {
+    pub name: Option<String>,
+    pub hash: Option<String>,
+    pub size: Option<i64>,
+    pub trackers: Option<Vec<String>>,
+    pub seeds: Option<i64>,
+    pub peers: Option<i64>,
+    pub files: Option<Vec<TorrentInfoFile>>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// A file item in [`TorrentInfo`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TorrentInfoFile {
+    pub name: String,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }

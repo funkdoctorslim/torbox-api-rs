@@ -3,7 +3,7 @@ use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::{FileId, UsenetId};
 use torbox_api_rs::models::usenet::{
     CreateUsenetRequest, ListUsenetOptions, RequestUsenetDownloadOptions, UsenetAction,
-    UsenetControlTarget,
+    UsenetControlTarget, UsenetPostProcessing,
 };
 
 #[tokio::test]
@@ -28,11 +28,91 @@ async fn test_usenet_create_multipart() {
 
     let req = CreateUsenetRequest::file("test.nzb", b"<nzb>test content</nzb>".to_vec())
         .name("test.nzb")
-        .post_processing(1);
+        .post_processing(UsenetPostProcessing::Repair);
 
     let res = client.usenet().create(req).await.unwrap();
     assert_eq!(res.usenet_id, Some(UsenetId(99)));
     mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_usenet_post_processing_values() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_default = server
+        .mock("POST", "/v1/api/usenet/createusenetdownload")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="post_processing"\r?\n\r?\n-1\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"usenet_id":1}}"#)
+        .create_async()
+        .await;
+
+    let mock_none = server
+        .mock("POST", "/v1/api/usenet/createusenetdownload")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="post_processing"\r?\n\r?\n0\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"usenet_id":2}}"#)
+        .create_async()
+        .await;
+
+    let mock_repair_unpack = server
+        .mock("POST", "/v1/api/usenet/createusenetdownload")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="post_processing"\r?\n\r?\n2\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"usenet_id":3}}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let res1 = client
+        .usenet()
+        .create(
+            CreateUsenetRequest::link("https://example.com/1.nzb")
+                .post_processing(UsenetPostProcessing::Default),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res1.usenet_id, Some(UsenetId(1)));
+
+    let res2 = client
+        .usenet()
+        .create(
+            CreateUsenetRequest::link("https://example.com/2.nzb")
+                .post_processing(UsenetPostProcessing::None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res2.usenet_id, Some(UsenetId(2)));
+
+    let res3 = client
+        .usenet()
+        .create(
+            CreateUsenetRequest::link("https://example.com/3.nzb")
+                .post_processing(UsenetPostProcessing::RepairAndUnpack),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res3.usenet_id, Some(UsenetId(3)));
+
+    mock_default.assert_async().await;
+    mock_none.assert_async().await;
+    mock_repair_unpack.assert_async().await;
 }
 
 #[tokio::test]
@@ -111,16 +191,34 @@ async fn test_usenet_list_and_get() {
 }
 
 #[tokio::test]
-async fn test_usenet_control() {
+async fn test_usenet_control_valid_actions() {
     let mut server = Server::new_async().await;
     let url = format!("{}/v1/api/", server.url());
 
-    let mock = server
+    let mock_pause = server
         .mock("POST", "/v1/api/usenet/controlusenetdownload")
         .match_body(r#"{"usenet_id":99,"operation":"pause"}"#)
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"detail":"Paused usenet download"}"#)
+        .create_async()
+        .await;
+
+    let mock_resume = server
+        .mock("POST", "/v1/api/usenet/controlusenetdownload")
+        .match_body(r#"{"usenet_id":99,"operation":"resume"}"#)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Resumed usenet download"}"#)
+        .create_async()
+        .await;
+
+    let mock_delete_all = server
+        .mock("POST", "/v1/api/usenet/controlusenetdownload")
+        .match_body(r#"{"operation":"delete","all":true}"#)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Deleted all usenet downloads"}"#)
         .create_async()
         .await;
 
@@ -136,7 +234,22 @@ async fn test_usenet_control() {
         .control(UsenetControlTarget::Id(UsenetId(99)), UsenetAction::Pause)
         .await
         .unwrap();
-    mock.assert_async().await;
+
+    client
+        .usenet()
+        .control(UsenetControlTarget::Id(UsenetId(99)), UsenetAction::Resume)
+        .await
+        .unwrap();
+
+    client
+        .usenet()
+        .control(UsenetControlTarget::All, UsenetAction::Delete)
+        .await
+        .unwrap();
+
+    mock_pause.assert_async().await;
+    mock_resume.assert_async().await;
+    mock_delete_all.assert_async().await;
 }
 
 #[tokio::test]

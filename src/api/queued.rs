@@ -16,7 +16,7 @@ impl<'a> Queued<'a> {
 
     /// Retrieve items currently in the download queue (`GET /v1/api/queued/getqueued`).
     #[tracing::instrument(skip(self))]
-    pub async fn list(&self, opts: ListQueuedOptions<'_>) -> Result<Vec<QueuedItem>> {
+    pub async fn list(&self, opts: ListQueuedOptions) -> Result<Vec<QueuedItem>> {
         let mut url = self.http.url("queued/getqueued")?;
         {
             let mut pairs = url.query_pairs_mut();
@@ -24,7 +24,7 @@ impl<'a> Queued<'a> {
                 pairs.append_pair("id", &id.get().to_string());
             }
             if let Some(item_type) = opts.item_type {
-                pairs.append_pair("type", item_type);
+                pairs.append_pair("type", item_type.as_str());
             }
             if let Some(bypass) = opts.bypass_cache {
                 pairs.append_pair("bypass_cache", &bypass.to_string());

@@ -133,10 +133,42 @@ pub enum UsenetSource {
 impl fmt::Debug for UsenetSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            UsenetSource::Link(l) => write!(f, "Link({l})"),
+            UsenetSource::Link(_) => write!(f, "Link([REDACTED])"),
             UsenetSource::File { name, bytes } => {
                 write!(f, "File {{ name: {:?}, bytes_len: {} }}", name, bytes.len())
             }
+        }
+    }
+}
+
+/// Post-processing behavior for Usenet downloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UsenetPostProcessing {
+    /// `-1` = Default. Runs repairs and extractions, deletes source files leaving wanted downloaded files.
+    #[serde(rename = "-1")]
+    Default,
+    /// `0` = None. No post-processing; downloads all files including PAR2 without repair or extraction.
+    #[serde(rename = "0")]
+    None,
+    /// `1` = Repair. Download files and perform PAR2 verification/repair.
+    #[serde(rename = "1")]
+    Repair,
+    /// `2` = Repair and unpack. Perform PAR2 verification and unpack; includes RAR and ZIP files in output.
+    #[serde(rename = "2")]
+    RepairAndUnpack,
+    /// `3` = Repair, unpack, and delete. Perform PAR2 verification, unpack files, and delete source archives.
+    #[serde(rename = "3")]
+    RepairUnpackAndDelete,
+}
+
+impl UsenetPostProcessing {
+    pub const fn as_i64(self) -> i64 {
+        match self {
+            Self::Default => -1,
+            Self::None => 0,
+            Self::Repair => 1,
+            Self::RepairAndUnpack => 2,
+            Self::RepairUnpackAndDelete => 3,
         }
     }
 }
@@ -147,7 +179,7 @@ pub struct CreateUsenetRequest {
     pub source: UsenetSource,
     pub name: Option<String>,
     pub password: Option<String>,
-    pub post_processing: Option<i64>,
+    pub post_processing: Option<UsenetPostProcessing>,
     pub as_queued: Option<bool>,
     pub add_only_if_cached: Option<bool>,
 }
@@ -203,7 +235,7 @@ impl CreateUsenetRequest {
         self
     }
 
-    pub fn post_processing(mut self, post_processing: i64) -> Self {
+    pub fn post_processing(mut self, post_processing: UsenetPostProcessing) -> Self {
         self.post_processing = Some(post_processing);
         self
     }
@@ -226,7 +258,6 @@ pub enum UsenetAction {
     Pause,
     Resume,
     Delete,
-    Reannounce,
 }
 
 /// Target of a Usenet control operation.

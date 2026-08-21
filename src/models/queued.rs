@@ -3,6 +3,26 @@ use std::collections::BTreeMap;
 
 use crate::models::id::QueuedId;
 
+/// Queued item category type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueuedItemType {
+    Torrent,
+    Usenet,
+    #[serde(rename = "webdownload")]
+    WebDownload,
+}
+
+impl QueuedItemType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Torrent => "torrent",
+            Self::Usenet => "usenet",
+            Self::WebDownload => "webdownload",
+        }
+    }
+}
+
 /// Represents a download waiting in the TorBox queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedItem {
@@ -36,15 +56,15 @@ pub enum QueuedControlTarget {
 
 /// Options for listing queued items.
 #[derive(Debug, Clone, Default)]
-pub struct ListQueuedOptions<'a> {
+pub struct ListQueuedOptions {
     pub id: Option<QueuedId>,
-    pub item_type: Option<&'a str>,
+    pub item_type: Option<QueuedItemType>,
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
 
-impl<'a> ListQueuedOptions<'a> {
+impl ListQueuedOptions {
     pub fn new() -> Self {
         Self::default()
     }
@@ -54,7 +74,7 @@ impl<'a> ListQueuedOptions<'a> {
         self
     }
 
-    pub fn item_type(mut self, item_type: &'a str) -> Self {
+    pub fn item_type(mut self, item_type: QueuedItemType) -> Self {
         self.item_type = Some(item_type);
         self
     }

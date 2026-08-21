@@ -180,6 +180,10 @@ impl HttpClient {
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
+        if status == reqwest::StatusCode::NO_CONTENT || (status.is_success() && bytes.is_empty()) {
+            return Ok(());
+        }
+
         if status.is_success() {
             match serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
                 Ok(envelope) => {

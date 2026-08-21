@@ -57,7 +57,7 @@ pub struct RssFeedItem {
 }
 
 /// Request to add a new RSS feed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AddRssRequest {
     pub url: String,
     pub name: String,
@@ -74,6 +74,22 @@ pub struct AddRssRequest {
     pub pass_check: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub torrent_seeding: Option<i64>,
+}
+
+impl std::fmt::Debug for AddRssRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddRssRequest")
+            .field("url", &"[REDACTED]")
+            .field("name", &self.name)
+            .field("rss_type", &self.rss_type)
+            .field("do_regex", &self.do_regex)
+            .field("dont_regex", &self.dont_regex)
+            .field("scan_interval", &self.scan_interval)
+            .field("dont_older_than", &self.dont_older_than)
+            .field("pass_check", &self.pass_check)
+            .field("torrent_seeding", &self.torrent_seeding)
+            .finish()
+    }
 }
 
 impl AddRssRequest {

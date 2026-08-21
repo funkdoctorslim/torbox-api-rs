@@ -3,18 +3,38 @@ use std::collections::BTreeMap;
 
 use crate::models::id::FileId;
 
+/// Media stream source type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StreamType {
+    Torrent,
+    Usenet,
+    #[serde(rename = "webdownload")]
+    WebDownload,
+}
+
+impl StreamType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Torrent => "torrent",
+            Self::Usenet => "usenet",
+            Self::WebDownload => "webdownload",
+        }
+    }
+}
+
 /// Options for initializing a stream.
 #[derive(Debug, Clone, Default)]
-pub struct CreateStreamOptions<'a> {
+pub struct CreateStreamOptions {
     pub file_id: Option<FileId>,
-    pub stream_type: Option<&'a str>,
+    pub stream_type: Option<StreamType>,
     pub chosen_subtitle_index: Option<i64>,
     pub chosen_audio_index: Option<i64>,
     pub chosen_resolution_index: Option<i64>,
     pub scrobbling_enabled: Option<bool>,
 }
 
-impl<'a> CreateStreamOptions<'a> {
+impl CreateStreamOptions {
     pub fn new() -> Self {
         Self::default()
     }
@@ -24,7 +44,7 @@ impl<'a> CreateStreamOptions<'a> {
         self
     }
 
-    pub fn stream_type(mut self, stream_type: &'a str) -> Self {
+    pub fn stream_type(mut self, stream_type: StreamType) -> Self {
         self.stream_type = Some(stream_type);
         self
     }
@@ -79,7 +99,31 @@ impl GetStreamDataOptions {
     }
 }
 
-/// Metadata and streaming URL details.
+/// Details of an initialized media stream (`GET /v1/api/stream/createstream`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StreamDetails {
+    pub id: Option<u64>,
+    pub file_id: Option<FileId>,
+    pub auth_id: Option<String>,
+    pub name: Option<String>,
+    pub short_name: Option<String>,
+    pub s3_path: Option<String>,
+    pub size: Option<i64>,
+    pub mimetype: Option<String>,
+    pub hash: Option<String>,
+    #[serde(rename = "type")]
+    pub stream_type: Option<String>,
+    pub region: Option<String>,
+    pub domain: Option<String>,
+    pub hls_url: Option<String>,
+    pub presigned_token: Option<String>,
+    pub is_transcoding: Option<bool>,
+    pub needs_transcoding: Option<bool>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Metadata and streaming URL details (`GET /v1/api/stream/getstreamdata`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamInfo {
     pub stream_url: Option<String>,

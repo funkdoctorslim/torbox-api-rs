@@ -126,7 +126,7 @@ pub struct CreateWebDownloadRequest {
 impl fmt::Debug for CreateWebDownloadRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CreateWebDownloadRequest")
-            .field("link", &self.link)
+            .field("link", &"[REDACTED]")
             .field("name", &self.name)
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
             .field("as_queued", &self.as_queued)

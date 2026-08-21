@@ -169,15 +169,36 @@ pub struct UserBandwidthStats {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Query parameters for retrieving detailed user statistics.
-#[derive(Debug, Clone, Default)]
-pub struct UserStatsOptions<'a> {
-    pub general: Option<bool>,
-    pub bandwidth: Option<bool>,
-    pub bandwidth_grouping: Option<&'a str>,
+/// Granularity for grouping bandwidth statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BandwidthGrouping {
+    Hour,
+    Day,
+    Week,
+    Month,
 }
 
-impl<'a> UserStatsOptions<'a> {
+impl BandwidthGrouping {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hour => "hour",
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+        }
+    }
+}
+
+/// Query parameters for retrieving detailed user statistics.
+#[derive(Debug, Clone, Default)]
+pub struct UserStatsOptions {
+    pub general: Option<bool>,
+    pub bandwidth: Option<bool>,
+    pub bandwidth_grouping: Option<BandwidthGrouping>,
+}
+
+impl UserStatsOptions {
     pub fn new() -> Self {
         Self::default()
     }
@@ -192,7 +213,7 @@ impl<'a> UserStatsOptions<'a> {
         self
     }
 
-    pub fn bandwidth_grouping(mut self, grouping: &'a str) -> Self {
+    pub fn bandwidth_grouping(mut self, grouping: BandwidthGrouping) -> Self {
         self.bandwidth_grouping = Some(grouping);
         self
     }

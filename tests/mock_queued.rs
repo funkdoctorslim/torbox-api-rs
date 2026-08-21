@@ -1,7 +1,9 @@
 use mockito::Server;
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::QueuedId;
-use torbox_api_rs::models::queued::{ListQueuedOptions, QueuedAction, QueuedControlTarget};
+use torbox_api_rs::models::queued::{
+    ListQueuedOptions, QueuedAction, QueuedControlTarget, QueuedItemType,
+};
 
 #[tokio::test]
 async fn test_queued_list_and_control() {
@@ -36,7 +38,7 @@ async fn test_queued_list_and_control() {
         .queued()
         .list(
             ListQueuedOptions::new()
-                .item_type("torrent")
+                .item_type(QueuedItemType::Torrent)
                 .bypass_cache(true),
         )
         .await

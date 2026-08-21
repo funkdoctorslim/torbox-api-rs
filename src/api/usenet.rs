@@ -1,5 +1,5 @@
 use reqwest::multipart;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
@@ -42,32 +42,17 @@ impl<'a> Usenet<'a> {
     }
 
     /// Retrieve a specific usenet download by its ID (`GET /v1/api/usenet/mylist?id=...`).
+    ///
+    /// Decodes the documented single-object response strictly.
     #[tracing::instrument(skip(self))]
     pub async fn get(&self, id: UsenetId, bypass_cache: bool) -> Result<UsenetDownload> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum OneOrMany<T> {
-            One(T),
-            Many(Vec<T>),
-        }
-
         let mut url = self.http.url("usenet/mylist")?;
         url.query_pairs_mut()
             .append_pair("id", &id.get().to_string())
             .append_pair("bypass_cache", &bypass_cache.to_string());
 
         let req = self.http.get_url(url);
-        let res: OneOrMany<UsenetDownload> = self.http.execute_json(req).await?;
-        match res {
-            OneOrMany::One(u) => Ok(u),
-            OneOrMany::Many(mut list) => {
-                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
-                    status: reqwest::StatusCode::OK,
-                    message: format!("Usenet download with ID {id} not found in response list"),
-                    body: None,
-                })
-            }
-        }
+        self.http.execute_json(req).await
     }
 
     /// Create a new usenet download synchronously (`POST /v1/api/usenet/createusenetdownload`).
@@ -234,7 +219,7 @@ fn build_usenet_form(req: CreateUsenetRequest) -> multipart::Form {
         form = form.text("password", password);
     }
     if let Some(post_processing) = req.post_processing {
-        form = form.text("post_processing", post_processing.to_string());
+        form = form.text("post_processing", post_processing.as_i64().to_string());
     }
     if let Some(as_queued) = req.as_queued {
         form = form.text("as_queued", as_queued.to_string());

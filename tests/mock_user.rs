@@ -59,7 +59,7 @@ async fn test_user_stats() {
     let opts = UserStatsOptions::new()
         .general(true)
         .bandwidth(true)
-        .bandwidth_grouping("day");
+        .bandwidth_grouping(torbox_api_rs::models::user::BandwidthGrouping::Day);
     let stats = client.user().stats(opts).await.unwrap();
     let general_stats = stats.general.unwrap();
     assert_eq!(general_stats.total_downloaded, Some(52387288994));

@@ -1,6 +1,6 @@
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
-use crate::models::stream::{CreateStreamOptions, GetStreamDataOptions, StreamInfo};
+use crate::models::stream::{CreateStreamOptions, GetStreamDataOptions, StreamDetails, StreamInfo};
 
 /// Namespace for Media Streaming operations.
 pub struct Stream<'a> {
@@ -14,11 +14,7 @@ impl<'a> Stream<'a> {
 
     /// Create or prepare a media stream link for an item (`GET /v1/api/stream/createstream`).
     #[tracing::instrument(skip(self))]
-    pub async fn create_stream(
-        &self,
-        id: u64,
-        opts: CreateStreamOptions<'_>,
-    ) -> Result<serde_json::Value> {
+    pub async fn create_stream(&self, id: u64, opts: CreateStreamOptions) -> Result<StreamDetails> {
         let mut url = self.http.url("stream/createstream")?;
         {
             let mut pairs = url.query_pairs_mut();
@@ -27,7 +23,7 @@ impl<'a> Stream<'a> {
                 pairs.append_pair("file_id", &file_id.get().to_string());
             }
             if let Some(stream_type) = opts.stream_type {
-                pairs.append_pair("type", stream_type);
+                pairs.append_pair("type", stream_type.as_str());
             }
             if let Some(sub) = opts.chosen_subtitle_index {
                 pairs.append_pair("chosen_subtitle_index", &sub.to_string());

@@ -1,12 +1,13 @@
 use reqwest::multipart;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
 use crate::models::id::TorrentId;
 use crate::models::torrents::{
     CreateTorrentRequest, CreateTorrentResponse, EditTorrentRequest, ListTorrentsOptions,
-    RequestDownloadOptions, Torrent, TorrentAction, TorrentControlTarget, TorrentSource,
+    RequestDownloadOptions, Torrent, TorrentAction, TorrentControlTarget, TorrentInfo,
+    TorrentSource,
 };
 
 /// Namespace for Torrent operations.
@@ -41,32 +42,17 @@ impl<'a> Torrents<'a> {
     }
 
     /// Retrieve a specific torrent by its ID (`GET /v1/api/torrents/mylist?id=...`).
+    ///
+    /// Decodes the documented single-object response strictly.
     #[tracing::instrument(skip(self))]
     pub async fn get(&self, id: TorrentId, bypass_cache: bool) -> Result<Torrent> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum OneOrMany<T> {
-            One(T),
-            Many(Vec<T>),
-        }
-
         let mut url = self.http.url("torrents/mylist")?;
         url.query_pairs_mut()
             .append_pair("id", &id.get().to_string())
             .append_pair("bypass_cache", &bypass_cache.to_string());
 
         let req = self.http.get_url(url);
-        let res: OneOrMany<Torrent> = self.http.execute_json(req).await?;
-        match res {
-            OneOrMany::One(t) => Ok(t),
-            OneOrMany::Many(mut list) => {
-                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
-                    status: reqwest::StatusCode::OK,
-                    message: format!("Torrent with ID {id} not found in response list"),
-                    body: None,
-                })
-            }
-        }
+        self.http.execute_json(req).await
     }
 
     /// Create a new torrent download synchronously (`POST /v1/api/torrents/createtorrent`).
@@ -234,7 +220,7 @@ impl<'a> Torrents<'a> {
         hash: &str,
         timeout: Option<u64>,
         use_cache_lookup: Option<bool>,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<TorrentInfo> {
         let mut url = self.http.url("torrents/torrentinfo")?;
         {
             let mut pairs = url.query_pairs_mut();

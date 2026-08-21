@@ -2,8 +2,8 @@ use mockito::Server;
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::{FileId, TorrentId};
 use torbox_api_rs::models::torrents::{
-    CreateTorrentRequest, ListTorrentsOptions, RequestDownloadOptions, SeedPolicy, TorrentAction,
-    TorrentControlTarget,
+    CreateTorrentRequest, EditTorrentRequest, ListTorrentsOptions, RequestDownloadOptions,
+    SeedPolicy, TorrentAction, TorrentControlTarget,
 };
 
 #[tokio::test]
@@ -60,6 +60,95 @@ async fn test_torrent_create_and_list() {
 
     mock_create.assert_async().await;
     mock_list.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_seed_policy_multipart_values() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    // 1 = Auto
+    let mock_auto = server
+        .mock("POST", "/v1/api/torrents/createtorrent")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="seed"\r?\n\r?\n1\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"torrent_id":1}}"#)
+        .create_async()
+        .await;
+
+    // 2 = Seed
+    let mock_seed = server
+        .mock("POST", "/v1/api/torrents/createtorrent")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="seed"\r?\n\r?\n2\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"torrent_id":2}}"#)
+        .create_async()
+        .await;
+
+    // 3 = DoNotSeed
+    let mock_no_seed = server
+        .mock("POST", "/v1/api/torrents/createtorrent")
+        .match_body(mockito::Matcher::Regex(
+            r#"name="seed"\r?\n\r?\n3\r?\n"#.to_string(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Created","data":{"torrent_id":3}}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let res1 = client
+        .torrents()
+        .create(
+            CreateTorrentRequest::magnet(
+                "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+            )
+            .seed(SeedPolicy::Auto),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res1.torrent_id, Some(TorrentId(1)));
+
+    let res2 = client
+        .torrents()
+        .create(
+            CreateTorrentRequest::magnet(
+                "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+            )
+            .seed(SeedPolicy::Seed),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res2.torrent_id, Some(TorrentId(2)));
+
+    let res3 = client
+        .torrents()
+        .create(
+            CreateTorrentRequest::magnet(
+                "magnet:?xt=urn:btih:3333333333333333333333333333333333333333",
+            )
+            .seed(SeedPolicy::DoNotSeed),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res3.torrent_id, Some(TorrentId(3)));
+
+    mock_auto.assert_async().await;
+    mock_seed.assert_async().await;
+    mock_no_seed.assert_async().await;
 }
 
 #[tokio::test]
@@ -121,12 +210,21 @@ async fn test_torrent_control_and_delete() {
     let mut server = Server::new_async().await;
     let url = format!("{}/v1/api/", server.url());
 
-    let mock_control = server
+    let mock_pause = server
         .mock("POST", "/v1/api/torrents/controltorrent")
-        .match_body(r#"{"torrent_id":42,"operation":"delete"}"#)
+        .match_body(r#"{"torrent_id":42,"operation":"pause"}"#)
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Torrent deleted"}"#)
+        .with_body(r#"{"success":true,"detail":"Paused"}"#)
+        .create_async()
+        .await;
+
+    let mock_del_all = server
+        .mock("POST", "/v1/api/torrents/controltorrent")
+        .match_body(r#"{"operation":"delete","all":true}"#)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"All deleted"}"#)
         .create_async()
         .await;
 
@@ -141,11 +239,18 @@ async fn test_torrent_control_and_delete() {
         .torrents()
         .control(
             TorrentControlTarget::Id(TorrentId(42)),
-            TorrentAction::Delete,
+            TorrentAction::Pause,
         )
         .await
         .unwrap();
-    mock_control.assert_async().await;
+    client
+        .torrents()
+        .control(TorrentControlTarget::All, TorrentAction::Delete)
+        .await
+        .unwrap();
+
+    mock_pause.assert_async().await;
+    mock_del_all.assert_async().await;
 }
 
 #[tokio::test]
@@ -154,10 +259,10 @@ async fn test_torrent_request_download_json() {
     let url = format!("{}/v1/api/", server.url());
 
     let mock_dl = server
-        .mock("GET", "/v1/api/torrents/requestdl?token=test_key&torrent_id=42&file_id=1&zip_link=true")
+        .mock("GET", "/v1/api/torrents/requestdl?token=test_key&torrent_id=42&file_id=1&zip_link=false&user_ip=1.2.3.4")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Download link","data":"https://dl.torbox.app/download/12345"}"#)
+        .with_body(r#"{"success":true,"detail":"Link ready","data":"https://cdn.torbox.app/direct/file.mkv"}"#)
         .create_async()
         .await;
 
@@ -170,13 +275,15 @@ async fn test_torrent_request_download_json() {
 
     let opts = RequestDownloadOptions::new()
         .file_id(FileId(1))
-        .zip_link(true);
+        .zip_link(false)
+        .user_ip("1.2.3.4");
+
     let link = client
         .torrents()
         .request_download(TorrentId(42), opts)
         .await
         .unwrap();
-    assert_eq!(link, "https://dl.torbox.app/download/12345");
+    assert_eq!(link, "https://cdn.torbox.app/direct/file.mkv");
     mock_dl.assert_async().await;
 }
 
@@ -203,6 +310,7 @@ async fn test_torrent_request_download_redirect() {
         .unwrap();
 
     let opts = RequestDownloadOptions::new().redirect(true);
+
     let link = client
         .torrents()
         .request_download(TorrentId(42), opts)
@@ -323,4 +431,49 @@ async fn test_torrent_check_cached() {
         .unwrap();
     assert_eq!(res["abcdef123456"]["name"], "Ubuntu ISO");
     mock_check.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_info_and_edit() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_info = server
+        .mock("GET", "/v1/api/torrents/torrentinfo?hash=abcdef123456&timeout=30&use_cache_lookup=true")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Retrieved info","data":{"name":"Ubuntu ISO","hash":"abcdef123456","size":1048576,"seeds":10,"peers":2,"files":[{"name":"ubuntu.iso","size":1048576}]}}"#)
+        .create_async()
+        .await;
+
+    let mock_edit = server
+        .mock("PUT", "/v1/api/torrents/edittorrent")
+        .match_body(r#"{"torrent_id":42,"name":"New Name"}"#)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Torrent edited"}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let info = client
+        .torrents()
+        .info("abcdef123456", Some(30), Some(true))
+        .await
+        .unwrap();
+    assert_eq!(info.name.as_deref(), Some("Ubuntu ISO"));
+    assert_eq!(info.seeds, Some(10));
+    assert_eq!(info.files.as_ref().map(|f| f.len()), Some(1));
+
+    let edit_req = EditTorrentRequest::new(TorrentId(42)).name("New Name");
+    client.torrents().edit(edit_req).await.unwrap();
+
+    mock_info.assert_async().await;
+    mock_edit.assert_async().await;
 }
