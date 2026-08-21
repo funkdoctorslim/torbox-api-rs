@@ -1,186 +1,131 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, integrations::*};
+use crate::error::Result;
+use crate::http::HttpClient;
+use crate::models::id::JobId;
+use crate::models::integrations::{
+    DiscordLinkedRolesRequest, ExportTo1FichierRequest, ExportToDropboxRequest,
+    ExportToGofileRequest, ExportToGoogleDriveRequest, ExportToOneDriveRequest,
+    ExportToPixeldrainRequest, IntegrationJob, OAuthRegisterRequest,
+};
 
-/// Namespace for Integrations operations.
+/// Namespace for Cloud Integrations and OAuth operations.
 pub struct Integrations<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> Integrations<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Get all integration jobs.
+    /// Retrieve all asynchronous integration jobs (`GET /v1/api/integration/jobs`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_all_jobs(&self) -> Result<Vec<JobStatus>> {
-        let url = self.client.base_url().join("integration/jobs")?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<Vec<JobStatus>> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_default())
+    pub async fn list_jobs(&self) -> Result<Vec<IntegrationJob>> {
+        let req = self.http.get("integration/jobs")?;
+        self.http.execute_json(req).await
     }
 
-    /// Get status for a specific job by job_id.
+    /// Retrieve the status of a specific integration job by its ID (`GET /v1/api/integration/job/{job_id}`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_specific_job(&self, job_id: u64) -> Result<JobStatus> {
-        let path = format!("integration/job/{}", job_id);
-        let url = self.client.base_url().join(&path)?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<JobStatus> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing job status payload".to_string(),
-        })
+    pub async fn get_job(&self, job_id: JobId) -> Result<IntegrationJob> {
+        let path = format!("integration/job/{}", job_id.get());
+        let req = self.http.get(&path)?;
+        self.http.execute_json(req).await
     }
 
-    /// Get all jobs by download hash.
+    /// Retrieve all integration jobs associated with a specific hash (`GET /v1/api/integration/jobs/{hash}`).
+    #[tracing::instrument(skip(self, hash))]
+    pub async fn get_jobs_by_hash(&self, hash: &str) -> Result<Vec<IntegrationJob>> {
+        let path = format!("integration/jobs/{hash}");
+        let req = self.http.get(&path)?;
+        self.http.execute_json(req).await
+    }
+
+    /// Cancel a running integration job (`DELETE /v1/api/integration/job/{job_id}`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_all_jobs_by_hash(&self, hash: &str) -> Result<Vec<JobStatus>> {
-        let path = format!("integration/jobs/{}", hash);
-        let url = self.client.base_url().join(&path)?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<Vec<JobStatus>> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_default())
+    pub async fn cancel_job(&self, job_id: JobId) -> Result<()> {
+        let path = format!("integration/job/{}", job_id.get());
+        let req = self.http.delete(&path)?;
+        self.http.execute_empty(req).await
     }
 
-    /// Cancel a specific job by job_id.
+    /// Export a download to 1Fichier (`POST /v1/api/integration/1fichier`).
     #[tracing::instrument(skip(self))]
-    pub async fn cancel_specific_job(&self, job_id: u64) -> Result<()> {
-        let path = format!("integration/job/{}", job_id);
-        let url = self.client.base_url().join(&path)?;
-        let response = self.client.reqwest_client().delete(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(())
+    pub async fn export_1fichier(&self, req: ExportTo1FichierRequest) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/1fichier")?.json(&req);
+        self.http.execute_json(http_req).await
     }
 
-    /// Export download to Google Drive.
+    /// Export a download to Dropbox (`POST /v1/api/integration/dropbox`).
     #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_googledrive(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/googledrive", req).await
+    pub async fn export_dropbox(&self, req: ExportToDropboxRequest) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/dropbox")?.json(&req);
+        self.http.execute_json(http_req).await
     }
 
-    /// Export download to Dropbox.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_dropbox(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/dropbox", req).await
-    }
-
-    /// Export download to OneDrive.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_onedrive(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/onedrive", req).await
-    }
-
-    /// Export download to Gofile.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_gofile(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/gofile", req).await
-    }
-
-    /// Export download to 1Fichier.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_1fichier(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/1fichier", req).await
-    }
-
-    /// Export download to Pixeldrain.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn export_to_pixeldrain(&self, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        self.post_cloud_export("integration/pixeldrain", req).await
-    }
-
-    async fn post_cloud_export(&self, endpoint: &str, req: CloudExportRequest) -> Result<CloudExportResponse> {
-        let url = self.client.base_url().join(endpoint)?;
-        let response = self.client.reqwest_client().post(url).json(&req).send().await?;
-        let status = response.status();
-        let body: ApiResponse<CloudExportResponse> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing export response data".to_string(),
-        })
-    }
-
-    /// Get current OAuth integrations.
+    /// Export a download to Gofile (`POST /v1/api/integration/gofile`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_oauth_integrations(&self) -> Result<Vec<OAuthIntegration>> {
-        let url = self.client.base_url().join("integration/oauth/me")?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<Vec<OAuthIntegration>> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_default())
+    pub async fn export_gofile(&self, req: ExportToGofileRequest) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/gofile")?.json(&req);
+        self.http.execute_json(http_req).await
     }
 
-    /// Unregister an OAuth provider integration.
-    #[tracing::instrument(skip(self, provider))]
-    pub async fn unregister_oauth(&self, provider: &str) -> Result<()> {
-        let path = format!("integration/oauth/{}/unregister", provider);
-        let url = self.client.base_url().join(&path)?;
-        let response = self.client.reqwest_client().delete(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(())
+    /// Export a download to Google Drive (`POST /v1/api/integration/googledrive`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn export_google_drive(
+        &self,
+        req: ExportToGoogleDriveRequest,
+    ) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/googledrive")?.json(&req);
+        self.http.execute_json(http_req).await
     }
 
-    /// Get linked Discord roles.
+    /// Export a download to OneDrive (`POST /v1/api/integration/onedrive`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn export_onedrive(&self, req: ExportToOneDriveRequest) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/onedrive")?.json(&req);
+        self.http.execute_json(http_req).await
+    }
+
+    /// Export a download to Pixeldrain (`POST /v1/api/integration/pixeldrain`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_linked_discord_roles(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("integration/oauth/discord/linked_roles")?;
-        let response = self.client.reqwest_client().post(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or(serde_json::Value::Null))
+    pub async fn export_pixeldrain(
+        &self,
+        req: ExportToPixeldrainRequest,
+    ) -> Result<serde_json::Value> {
+        let http_req = self.http.post("integration/pixeldrain")?.json(&req);
+        self.http.execute_json(http_req).await
+    }
+
+    /// Retrieve connected OAuth integrations for the account (`GET /v1/api/integration/oauth/me`).
+    #[tracing::instrument(skip(self))]
+    pub async fn oauth_me(&self) -> Result<serde_json::Value> {
+        let req = self.http.get("integration/oauth/me")?;
+        self.http.execute_json(req).await
+    }
+
+    /// Register OAuth tokens for a provider (`POST /v1/api/integration/oauth/{provider}/register`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn oauth_register(&self, provider: &str, req: OAuthRegisterRequest) -> Result<()> {
+        let path = format!("integration/oauth/{provider}/register");
+        let http_req = self.http.post(&path)?.json(&req);
+        self.http.execute_empty(http_req).await
+    }
+
+    /// Unregister an OAuth provider integration (`DELETE /v1/api/integration/oauth/{provider}/unregister`).
+    #[tracing::instrument(skip(self))]
+    pub async fn oauth_unregister(&self, provider: &str) -> Result<()> {
+        let path = format!("integration/oauth/{provider}/unregister");
+        let req = self.http.delete(&path)?;
+        self.http.execute_empty(req).await
+    }
+
+    /// Synchronize Discord Linked Roles (`POST /v1/api/integration/oauth/discord/linked_roles`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn discord_linked_roles(&self, req: DiscordLinkedRolesRequest) -> Result<()> {
+        let http_req = self
+            .http
+            .post("integration/oauth/discord/linked_roles")?
+            .json(&req);
+        self.http.execute_empty(http_req).await
     }
 }

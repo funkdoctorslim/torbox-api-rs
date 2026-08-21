@@ -1,52 +1,114 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// Status of an integration job.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JobStatus {
-    pub id: u64,
-    #[serde(default)]
+use crate::models::id::{FileId, JobId};
+
+/// Status and metadata for an asynchronous integration job.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationJob {
+    pub id: JobId,
+    pub auth_id: Option<String>,
     pub hash: Option<String>,
-    #[serde(default)]
     pub status: Option<String>,
-    #[serde(default)]
     pub progress: Option<f64>,
-    #[serde(default)]
     pub created_at: Option<String>,
-    #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Details of connected OAuth integrations.
+/// Request to export a download to 1Fichier.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OAuthIntegration {
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub connected: Option<bool>,
-    #[serde(default)]
-    pub username: Option<String>,
-}
-
-/// Request structure for cloud storage export integrations.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct CloudExportRequest {
+pub struct ExportTo1FichierRequest {
     pub id: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_id: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub zip: Option<bool>,
-    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub item_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onefichier_token: Option<String>,
 }
 
-/// Response returned when a cloud export job is created.
+pub type ExportToOneFichierRequest = ExportTo1FichierRequest;
+
+/// Request to export a download to Dropbox.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CloudExportResponse {
-    pub job_id: Option<u64>,
-    #[serde(default)]
-    pub hash: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
+pub struct ExportToDropboxRequest {
+    pub id: u64,
+    pub dropbox_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+}
+
+/// Request to export a download to Gofile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportToGofileRequest {
+    pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gofile_token: Option<String>,
+}
+
+/// Request to export a download to Google Drive.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportToGoogleDriveRequest {
+    pub id: u64,
+    pub google_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+}
+
+/// Request to export a download to Microsoft OneDrive.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportToOneDriveRequest {
+    pub id: u64,
+    pub onedrive_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+}
+
+/// Request to export a download to Pixeldrain.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportToPixeldrainRequest {
+    pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<FileId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip: Option<bool>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixeldrain_token: Option<String>,
+}
+
+/// OAuth token registration request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuthRegisterRequest {
+    pub token: String,
+    pub refresh_token: String,
+}
+
+/// Discord linked roles authorization data.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscordLinkedRolesRequest {
+    pub discord_token: String,
 }

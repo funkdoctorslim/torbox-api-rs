@@ -1,62 +1,82 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, stream::*};
+use crate::error::{Result, TorBoxError};
+use crate::http::HttpClient;
+use crate::models::stream::{CreateStreamOptions, GetStreamDataOptions, StreamInfo};
 
-/// Namespace for Stream operations.
+/// Namespace for Media Streaming operations.
 pub struct Stream<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> Stream<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Create Stream URL.
+    /// Create or prepare a media stream link for an item (`GET /v1/api/stream/createstream`).
     #[tracing::instrument(skip(self))]
-    pub async fn create_stream(&self, id: u64, file_id: u64, stream_type: Option<&str>) -> Result<String> {
-        let mut url = self.client.base_url().join("stream/createstream")?;
-        url.query_pairs_mut().append_pair("id", &id.to_string());
-        url.query_pairs_mut().append_pair("file_id", &file_id.to_string());
-        if let Some(st) = stream_type {
-            url.query_pairs_mut().append_pair("type", st);
+    pub async fn create_stream(
+        &self,
+        id: u64,
+        opts: CreateStreamOptions<'_>,
+    ) -> Result<serde_json::Value> {
+        let mut url = self.http.url("stream/createstream")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("id", &id.to_string());
+            if let Some(file_id) = opts.file_id {
+                pairs.append_pair("file_id", &file_id.get().to_string());
+            }
+            if let Some(stream_type) = opts.stream_type {
+                pairs.append_pair("type", stream_type);
+            }
+            if let Some(sub) = opts.chosen_subtitle_index {
+                pairs.append_pair("chosen_subtitle_index", &sub.to_string());
+            }
+            if let Some(audio) = opts.chosen_audio_index {
+                pairs.append_pair("chosen_audio_index", &audio.to_string());
+            }
+            if let Some(res) = opts.chosen_resolution_index {
+                pairs.append_pair("chosen_resolution_index", &res.to_string());
+            }
+            if let Some(scrobble) = opts.scrobbling_enabled {
+                pairs.append_pair("scrobbling_enabled", &scrobble.to_string());
+            }
         }
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<String> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing stream URL response".to_string(),
-        })
+
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 
-    /// Get Stream Data.
-    #[tracing::instrument(skip(self))]
-    pub async fn get_stream_data(&self, id: u64, file_id: u64, stream_type: Option<&str>) -> Result<StreamData> {
-        let mut url = self.client.base_url().join("stream/getstreamdata")?;
-        url.query_pairs_mut().append_pair("id", &id.to_string());
-        url.query_pairs_mut().append_pair("file_id", &file_id.to_string());
-        if let Some(st) = stream_type {
-            url.query_pairs_mut().append_pair("type", st);
+    /// Retrieve detailed streaming and track metadata (`GET /v1/api/stream/getstreamdata`).
+    ///
+    /// Per TorBox API specification, this is a GET request parameterized with tokens and indices.
+    #[tracing::instrument(skip(self, presigned_token))]
+    pub async fn get_stream_data(
+        &self,
+        presigned_token: &str,
+        opts: GetStreamDataOptions,
+    ) -> Result<StreamInfo> {
+        let token = self.http.api_key().ok_or_else(|| {
+            TorBoxError::Config("API key is required to query stream data".to_string())
+        })?;
+
+        let mut url = self.http.url("stream/getstreamdata")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("token", token.as_str());
+            pairs.append_pair("presigned_token", presigned_token);
+            if let Some(sub) = opts.chosen_subtitle_index {
+                pairs.append_pair("chosen_subtitle_index", &sub.to_string());
+            }
+            if let Some(audio) = opts.chosen_audio_index {
+                pairs.append_pair("chosen_audio_index", &audio.to_string());
+            }
+            if let Some(res) = opts.chosen_resolution_index {
+                pairs.append_pair("chosen_resolution_index", &res.to_string());
+            }
         }
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<StreamData> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing stream data response".to_string(),
-        })
+
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 }

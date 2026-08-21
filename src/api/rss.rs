@@ -1,140 +1,78 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, rss::*};
 use serde::Serialize;
-use typed_builder::TypedBuilder;
 
-/// Request payload for adding an RSS feed.
-#[derive(Debug, Clone, Serialize, TypedBuilder)]
-pub struct AddRssFeedRequest {
-    pub url: String,
-    pub name: String,
-    #[builder(default, setter(into, strip_option))]
-    pub do_regex: Option<String>,
-    #[builder(default, setter(into, strip_option))]
-    pub dont_regex: Option<String>,
-    #[builder(default, setter(strip_option))]
-    pub dont_older_than: Option<i64>,
-    #[builder(default, setter(strip_option))]
-    pub pass_check: Option<bool>,
-    #[builder(default, setter(strip_option))]
-    pub scan_interval: Option<i64>,
-    #[builder(default, setter(into, strip_option))]
-    pub rss_type: Option<String>,
-    #[builder(default, setter(strip_option))]
-    pub torrent_seeding: Option<i64>,
-}
+use crate::error::Result;
+use crate::http::HttpClient;
+use crate::models::id::RssFeedId;
+use crate::models::rss::{AddRssRequest, ModifyRssRequest, RssControlAction, RssFeed, RssFeedItem};
 
-/// Request payload for modifying an RSS feed.
-#[derive(Debug, Clone, Serialize, TypedBuilder)]
-pub struct ModifyRssFeedRequest {
-    pub rss_id: u64,
-    #[builder(default, setter(into, strip_option))]
-    pub url: Option<String>,
-    #[builder(default, setter(into, strip_option))]
-    pub name: Option<String>,
-    #[builder(default, setter(into, strip_option))]
-    pub do_regex: Option<String>,
-    #[builder(default, setter(into, strip_option))]
-    pub dont_regex: Option<String>,
-}
-
-/// Namespace for RSS operations.
+/// Namespace for RSS feed operations.
 pub struct Rss<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> Rss<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Add RSS Feed.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn add_rss_feed(&self, req: AddRssFeedRequest) -> Result<RssFeed> {
-        let url = self.client.base_url().join("rss/addrss")?;
-        let response = self.client.reqwest_client().post(url).json(&req).send().await?;
-        let status = response.status();
-        let body: ApiResponse<RssFeed> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing RSS feed payload".to_string(),
-        })
-    }
-
-    /// Control RSS Feed (pause, resume, delete).
+    /// Add a new RSS feed to the account (`POST /v1/api/rss/addrss`).
     #[tracing::instrument(skip(self))]
-    pub async fn control_rss_feed(&self, rss_id: u64, operation: &str) -> Result<()> {
-        let url = self.client.base_url().join("rss/controlrss")?;
+    pub async fn add(&self, req: AddRssRequest) -> Result<()> {
+        let http_req = self.http.post("rss/addrss")?.json(&req);
+        self.http.execute_empty(http_req).await
+    }
+
+    /// Control an RSS feed (scan, delete, toggle) (`POST /v1/api/rss/controlrss`).
+    ///
+    /// Correctly sends `rss_feed_id` per TorBox API contract.
+    #[tracing::instrument(skip(self))]
+    pub async fn control(&self, rss_feed_id: RssFeedId, action: RssControlAction) -> Result<()> {
         #[derive(Serialize)]
-        struct ControlReq<'a> {
-            rss_id: u64,
-            operation: &'a str,
+        struct ControlRssReq {
+            rss_feed_id: u64,
+            operation: RssControlAction,
         }
-        let response = self.client.reqwest_client().post(url).json(&ControlReq { rss_id, operation }).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(())
+
+        let http_req = self.http.post("rss/controlrss")?.json(&ControlRssReq {
+            rss_feed_id: rss_feed_id.get(),
+            operation: action,
+        });
+        self.http.execute_empty(http_req).await
     }
 
-    /// Modify RSS Feed.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn modify_rss_feed(&self, req: ModifyRssFeedRequest) -> Result<()> {
-        let url = self.client.base_url().join("rss/modifyrss")?;
-        let response = self.client.reqwest_client().post(url).json(&req).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(())
-    }
-
-    /// Get all RSS Feeds.
+    /// Modify settings for an existing RSS feed (`POST /v1/api/rss/modifyrss`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_feeds(&self) -> Result<Vec<RssFeed>> {
-        let url = self.client.base_url().join("rss/getfeeds")?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<Vec<RssFeed>> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_default())
+    pub async fn modify(&self, req: ModifyRssRequest) -> Result<()> {
+        let http_req = self.http.post("rss/modifyrss")?.json(&req);
+        self.http.execute_empty(http_req).await
     }
 
-    /// Get RSS Feed Items.
+    /// Retrieve all configured RSS feeds, or a specific feed (`GET /v1/api/rss/getfeeds`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_feed_items(&self, rss_id: u64) -> Result<Vec<RssFeedItem>> {
-        let mut url = self.client.base_url().join("rss/getfeeditems")?;
-        url.query_pairs_mut().append_pair("rss_id", &rss_id.to_string());
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<Vec<RssFeedItem>> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
+    pub async fn list(&self, id: Option<RssFeedId>) -> Result<Vec<RssFeed>> {
+        let mut url = self.http.url("rss/getfeeds")?;
+        if let Some(feed_id) = id {
+            url.query_pairs_mut()
+                .append_pair("id", &feed_id.get().to_string());
         }
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
+    }
+
+    /// Retrieve a single RSS feed by ID (`GET /v1/api/rss/getfeeds?id=...`).
+    #[tracing::instrument(skip(self))]
+    pub async fn get(&self, id: RssFeedId) -> Result<Option<RssFeed>> {
+        let list = self.list(Some(id)).await?;
+        Ok(list.into_iter().find(|f| f.id == id))
+    }
+
+    /// Retrieve items downloaded or found by a specific RSS feed (`GET /v1/api/rss/getfeeditems`).
+    #[tracing::instrument(skip(self))]
+    pub async fn items(&self, rss_feed_id: RssFeedId) -> Result<Vec<RssFeedItem>> {
+        let mut url = self.http.url("rss/getfeeditems")?;
+        url.query_pairs_mut()
+            .append_pair("rss_feed_id", &rss_feed_id.get().to_string());
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 }

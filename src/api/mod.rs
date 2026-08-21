@@ -1,11 +1,11 @@
-pub mod torrents;
-pub mod webdl;
-pub mod usenet;
 pub mod general;
-pub mod notifications;
-pub mod user;
-pub mod rss;
 pub mod integrations;
+pub mod notifications;
 pub mod queued;
+pub mod rss;
 pub mod stream;
+pub mod torrents;
+pub mod usenet;
+pub mod user;
 pub mod vendors;
+pub mod webdl;

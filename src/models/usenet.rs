@@ -1,92 +1,384 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use crate::models::id::{FileId, QueuedId, UsenetId};
+use crate::models::torrents::TorrentFile;
 
 /// The state of a Usenet download.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
 pub enum UsenetDownloadState {
+    #[serde(rename = "waiting")]
     Waiting,
+    #[serde(rename = "downloading")]
     Downloading,
+    #[serde(rename = "downloaded")]
     Downloaded,
+    #[serde(rename = "completed")]
     Completed,
+    #[serde(rename = "paused")]
     Paused,
+    #[serde(rename = "error")]
     Error,
+    #[serde(rename = "checking")]
     Checking,
+    #[serde(rename = "stalled (no seeds)")]
     Stalled,
     #[serde(untagged)]
     Other(String),
 }
 
-/// A Usenet download item returned by the API.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl Default for UsenetDownloadState {
+    fn default() -> Self {
+        UsenetDownloadState::Other("unknown".to_string())
+    }
+}
+
+impl fmt::Display for UsenetDownloadState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UsenetDownloadState::Waiting => write!(f, "waiting"),
+            UsenetDownloadState::Downloading => write!(f, "downloading"),
+            UsenetDownloadState::Downloaded => write!(f, "downloaded"),
+            UsenetDownloadState::Completed => write!(f, "completed"),
+            UsenetDownloadState::Paused => write!(f, "paused"),
+            UsenetDownloadState::Error => write!(f, "error"),
+            UsenetDownloadState::Checking => write!(f, "checking"),
+            UsenetDownloadState::Stalled => write!(f, "stalled"),
+            UsenetDownloadState::Other(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl FromStr for UsenetDownloadState {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "waiting" => UsenetDownloadState::Waiting,
+            "downloading" => UsenetDownloadState::Downloading,
+            "downloaded" => UsenetDownloadState::Downloaded,
+            "completed" => UsenetDownloadState::Completed,
+            "paused" => UsenetDownloadState::Paused,
+            "error" => UsenetDownloadState::Error,
+            "checking" => UsenetDownloadState::Checking,
+            "stalled (no seeds)" => UsenetDownloadState::Stalled,
+            other => UsenetDownloadState::Other(other.to_string()),
+        })
+    }
+}
+
+/// A Usenet download item in a TorBox account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsenetDownload {
-    pub id: u64,
-    #[serde(default)]
+    pub id: UsenetId,
     pub auth_id: Option<String>,
-    #[serde(default)]
     pub hash: Option<String>,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub size: i64,
     #[serde(default)]
-    pub download_state: Option<UsenetDownloadState>,
+    pub active: bool,
+    #[serde(default)]
+    pub download_state: UsenetDownloadState,
     #[serde(default)]
     pub download_speed: i64,
     #[serde(default)]
     pub progress: f64,
     #[serde(default)]
+    pub eta: i64,
     pub created_at: Option<String>,
-    #[serde(default)]
     pub updated_at: Option<String>,
+    pub expires_at: Option<String>,
     #[serde(default)]
-    pub eta: Option<i64>,
+    pub download_present: bool,
     #[serde(default)]
-    pub cached: Option<bool>,
+    pub files: Vec<TorrentFile>,
     #[serde(default)]
-    pub alternative_hashes: Option<Vec<String>>,
+    pub download_finished: bool,
+    #[serde(default)]
+    pub cached: bool,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub alternative_hashes: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// The response returned when creating a Usenet download.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The response payload when a Usenet download is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateUsenetResponse {
     #[serde(alias = "id")]
-    pub usenet_id: u64,
+    pub usenet_id: Option<UsenetId>,
+    pub queued_id: Option<QueuedId>,
     pub hash: Option<String>,
+    pub name: Option<String>,
     pub auth_id: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Source for adding a Usenet download (URL/Link or raw `.nzb` file bytes).
+#[derive(Clone)]
+pub enum UsenetSource {
+    /// A link to an NZB file or usenet item.
+    Link(String),
+    /// Raw `.nzb` file bytes and filename.
+    File { name: String, bytes: Vec<u8> },
+}
+
+impl fmt::Debug for UsenetSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UsenetSource::Link(l) => write!(f, "Link({l})"),
+            UsenetSource::File { name, bytes } => {
+                write!(f, "File {{ name: {:?}, bytes_len: {} }}", name, bytes.len())
+            }
+        }
+    }
+}
+
+/// Request parameters for creating a Usenet download.
+#[derive(Debug, Clone)]
+pub struct CreateUsenetRequest {
+    pub source: UsenetSource,
+    pub name: Option<String>,
+    pub password: Option<String>,
+    pub post_processing: Option<i64>,
+    pub as_queued: Option<bool>,
+    pub add_only_if_cached: Option<bool>,
+}
+
+impl CreateUsenetRequest {
+    /// Create a new Usenet request from a link.
+    pub fn link(link: impl Into<String>) -> Self {
+        Self {
+            source: UsenetSource::Link(link.into()),
+            name: None,
+            password: None,
+            post_processing: None,
+            as_queued: None,
+            add_only_if_cached: None,
+        }
+    }
+
+    /// Create a new Usenet request from an NZB file.
+    pub fn file(name: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            source: UsenetSource::File {
+                name: name.into(),
+                bytes: bytes.into(),
+            },
+            name: None,
+            password: None,
+            post_processing: None,
+            as_queued: None,
+            add_only_if_cached: None,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn password(mut self, password: impl Into<String>) -> Self {
+        self.password = Some(password.into());
+        self
+    }
+
+    pub fn post_processing(mut self, post_processing: i64) -> Self {
+        self.post_processing = Some(post_processing);
+        self
+    }
+
+    pub fn as_queued(mut self, as_queued: bool) -> Self {
+        self.as_queued = Some(as_queued);
+        self
+    }
+
+    pub fn add_only_if_cached(mut self, add_only: bool) -> Self {
+        self.add_only_if_cached = Some(add_only);
+        self
+    }
+}
+
+/// Control action for Usenet downloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsenetAction {
+    Pause,
+    Resume,
+    Delete,
+    Reannounce,
+}
+
+/// Target of a Usenet control operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsenetControlTarget {
+    Id(UsenetId),
+    All,
+}
+
+/// Options for listing Usenet downloads.
+#[derive(Debug, Clone, Default)]
+pub struct ListUsenetOptions {
+    pub id: Option<UsenetId>,
+    pub bypass_cache: Option<bool>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+impl ListUsenetOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn id(mut self, id: impl Into<UsenetId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn bypass_cache(mut self, bypass: bool) -> Self {
+        self.bypass_cache = Some(bypass);
+        self
+    }
+
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+}
+
+/// Options for requesting a Usenet download link.
+#[derive(Debug, Clone, Default)]
+pub struct RequestUsenetDownloadOptions<'a> {
+    pub file_id: Option<FileId>,
+    pub zip_link: Option<bool>,
+    pub user_ip: Option<&'a str>,
+    pub redirect: Option<bool>,
+    pub append_name: Option<bool>,
+}
+
+impl<'a> RequestUsenetDownloadOptions<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn file_id(mut self, file_id: impl Into<FileId>) -> Self {
+        self.file_id = Some(file_id.into());
+        self
+    }
+
+    pub fn zip_link(mut self, zip_link: bool) -> Self {
+        self.zip_link = Some(zip_link);
+        self
+    }
+
+    pub fn user_ip(mut self, user_ip: &'a str) -> Self {
+        self.user_ip = Some(user_ip);
+        self
+    }
+
+    pub fn redirect(mut self, redirect: bool) -> Self {
+        self.redirect = Some(redirect);
+        self
+    }
+
+    pub fn append_name(mut self, append_name: bool) -> Self {
+        self.append_name = Some(append_name);
+        self
+    }
+}
+
+/// Request to edit an existing cached Usenet download.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EditUsenetRequest {
+    pub usenet_download_id: UsenetId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternative_hashes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airlocked: Option<bool>,
+}
+
+impl EditUsenetRequest {
+    pub fn new(usenet_download_id: impl Into<UsenetId>) -> Self {
+        Self {
+            usenet_download_id: usenet_download_id.into(),
+            name: None,
+            tags: None,
+            alternative_hashes: None,
+            airlocked: None,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn tags(mut self, tags: Vec<String>) -> Self {
+        self.tags = Some(tags);
+        self
+    }
+
+    pub fn alternative_hashes(mut self, hashes: Vec<String>) -> Self {
+        self.alternative_hashes = Some(hashes);
+        self
+    }
+
+    pub fn airlocked(mut self, airlocked: bool) -> Self {
+        self.airlocked = Some(airlocked);
+        self
+    }
 }
 
 /// Usenet Provider / News Server Connection Information.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetConnectionInfo {
-    pub host: String,
-    pub port: u16,
-    pub ssl: bool,
-    pub connections: u32,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub ssl: Option<bool>,
+    pub connections: Option<u32>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Usenet Provider / News Server Account Details.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetAccountInfo {
-    pub host: String,
-    pub port: u16,
-    pub ssl: bool,
-    pub connections: u32,
-    pub username: String,
-    #[serde(default)]
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub ssl: Option<bool>,
+    pub connections: Option<u32>,
+    pub username: Option<String>,
     pub created_at: Option<String>,
-    #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Usenet Provider / Reset Password Response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetResetPasswordResponse {
-    pub host: String,
-    pub port: u16,
-    pub ssl: bool,
-    pub connections: u32,
-    pub username: String,
-    pub password: String,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub ssl: Option<bool>,
+    pub connections: Option<u32>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }

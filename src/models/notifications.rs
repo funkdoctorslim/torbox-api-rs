@@ -1,23 +1,15 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// A user notification item.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NotificationItem {
-    pub id: u64,
-    pub title: String,
-    pub message: String,
+/// A user notification item from TorBox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: Option<serde_json::Value>,
+    pub title: Option<String>,
+    pub message: Option<String>,
     #[serde(default)]
-    pub read: bool,
-    #[serde(default)]
+    pub read: Option<bool>,
     pub created_at: Option<String>,
-}
-
-/// An RSS notification item.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NotificationRssItem {
-    pub id: u64,
-    pub title: String,
-    pub link: String,
-    #[serde(default)]
-    pub created_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }

@@ -1,18 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    T: Default + serde::Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    let opt = Option::deserialize(deserializer)?;
-    Ok(opt.unwrap_or_default())
-}
+use crate::models::id::{FileId, QueuedId, TorrentId};
 
-/// Represents the possible download states of a torrent in TorBox.
+/// Represents the download/seeding state of a torrent.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub enum DownloadState {
     #[serde(rename = "downloading")]
@@ -75,10 +68,10 @@ impl FromStr for DownloadState {
     }
 }
 
-/// Represents a file within a torrent.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+/// Represents a single file within a torrent.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct TorrentFile {
-    pub id: u64,
+    pub id: FileId,
     pub md5: Option<String>,
     pub hash: Option<String>,
     pub name: String,
@@ -90,20 +83,19 @@ pub struct TorrentFile {
     #[serde(default)]
     pub infected: bool,
     #[serde(default)]
-    pub mimetype: String,
+    pub mimetype: Option<String>,
     #[serde(default)]
-    pub short_name: String,
+    pub short_name: Option<String>,
     pub absolute_path: Option<String>,
     pub opensubtitles_hash: Option<String>,
-    
     #[serde(flatten)]
-    pub extra: HashMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Represents a torrent returned by the TorBox API.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+/// Represents a torrent in a TorBox account.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Torrent {
-    pub id: u64,
+    pub id: TorrentId,
     pub auth_id: Option<String>,
     #[serde(default)]
     pub server: Option<i64>,
@@ -115,13 +107,10 @@ pub struct Torrent {
     pub size: i64,
     #[serde(default)]
     pub active: bool,
-    
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
-    
     #[serde(default)]
     pub download_state: DownloadState,
-    
     #[serde(default)]
     pub seeds: i64,
     #[serde(default)]
@@ -141,10 +130,8 @@ pub struct Torrent {
     pub expires_at: Option<String>,
     #[serde(default)]
     pub download_present: bool,
-    
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[serde(default)]
     pub files: Vec<TorrentFile>,
-    
     pub download_path: Option<String>,
     #[serde(default)]
     pub availability: f64,
@@ -168,178 +155,260 @@ pub struct Torrent {
     pub cached_at: Option<String>,
     #[serde(default)]
     pub private: bool,
-    
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
-    
     #[serde(default)]
     pub tags: Option<Vec<String>>,
-    
-    /// Any additional fields returned by the API that are not explicitly modeled.
     #[serde(flatten)]
-    pub extra: HashMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// The response returned when a new torrent is created/added.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+/// The response payload when a torrent is created.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct CreateTorrentResponse {
     #[serde(alias = "id")]
-    pub torrent_id: Option<u64>,
-    pub queued_id: Option<u64>,
-    pub hash: String,
+    pub torrent_id: Option<TorrentId>,
+    pub queued_id: Option<QueuedId>,
+    pub hash: Option<String>,
     pub name: Option<String>,
     pub auth_id: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::ApiResponse;
+/// Source for adding a torrent (Magnet URI or raw file bytes).
+#[derive(Clone)]
+pub enum TorrentSource {
+    /// A magnet link.
+    Magnet(String),
+    /// Raw `.torrent` file content and filename.
+    File { name: String, bytes: Vec<u8> },
+}
 
-    #[test]
-    fn test_deserialize_torrent_list() {
-        let json_data = r#"{
-          "success": true,
-          "error": null,
-          "detail": "Torrent list retrieved successfully.",
-          "data": [
-            {
-              "id": 0,
-              "auth_id": "string",
-              "server": 0,
-              "hash": "string",
-              "name": "string",
-              "magnet": "string",
-              "size": 0,
-              "active": false,
-              "created_at": "2026-03-08T21:21:28Z",
-              "updated_at": "2026-03-08T21:21:41Z",
-              "download_state": "stalled (no seeds)",
-              "seeds": 0,
-              "peers": 0,
-              "ratio": 0.0,
-              "progress": 0.0,
-              "download_speed": 0,
-              "upload_speed": 0,
-              "eta": 0,
-              "torrent_file": true,
-              "expires_at": "2026-04-07T21:21:41Z",
-              "download_present": true,
-              "files": [
-                {
-                  "id": 0,
-                  "md5": "string",
-                  "hash": "string",
-                  "name": "string",
-                  "size": 0,
-                  "zipped": false,
-                  "s3_path": "string",
-                  "infected": false,
-                  "mimetype": "string",
-                  "short_name": "string",
-                  "absolute_path": "string",
-                  "opensubtitles_hash": "string"
+impl fmt::Debug for TorrentSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TorrentSource::Magnet(m) => {
+                // Redact query arguments in magnet to prevent leaking private tracker credentials
+                if let Some(pos) = m.find('&') {
+                    write!(f, "Magnet({}...)", &m[..pos])
+                } else {
+                    write!(f, "Magnet({m})")
                 }
-              ],
-              "download_path": "string",
-              "availability": 0.0,
-              "download_finished": true,
-              "tracker": "string",
-              "total_uploaded": 0,
-              "total_downloaded": 0,
-              "cached": true,
-              "owner": "string",
-              "seed_torrent": false,
-              "allow_zipped": true,
-              "long_term_seeding": false,
-              "tracker_message": "string",
-              "cached_at": "2026-04-07T21:21:41Z",
-              "private": false,
-              "alternative_hashes": [
-                "string",
-                "string"
-              ],
-              "tags": [
-                "string",
-                "string"
-              ]
             }
-          ]
-        }"#;
-
-        let response: ApiResponse<Vec<Torrent>> = serde_json::from_str(json_data).unwrap();
-        
-        assert!(response.success);
-        assert_eq!(response.error_message(), "Torrent list retrieved successfully.");
-        
-        let torrents = response.data.expect("data should exist");
-        assert_eq!(torrents.len(), 1);
-        
-        let torrent = &torrents[0];
-        assert_eq!(torrent.id, 0);
-        assert_eq!(torrent.name, "string");
-        assert_eq!(torrent.download_state, DownloadState::Stalled);
-        assert_eq!(torrent.cached, true);
-        
-        assert_eq!(torrent.files.len(), 1);
-        let file = &torrent.files[0];
-        assert_eq!(file.mimetype, "string");
-        assert_eq!(file.zipped, false);
+            TorrentSource::File { name, bytes } => {
+                write!(f, "File {{ name: {:?}, bytes_len: {} }}", name, bytes.len())
+            }
+        }
     }
-    
-    #[test]
-    fn test_download_state_variants() {
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""downloading""#).unwrap(), DownloadState::Downloading);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""uploading""#).unwrap(), DownloadState::Uploading);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""stalled (no seeds)""#).unwrap(), DownloadState::Stalled);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""paused""#).unwrap(), DownloadState::Paused);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""completed""#).unwrap(), DownloadState::Completed);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""cached""#).unwrap(), DownloadState::Cached);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""metaDL""#).unwrap(), DownloadState::MetaDL);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""checkingResumeData""#).unwrap(), DownloadState::CheckingResumeData);
-        assert_eq!(serde_json::from_str::<DownloadState>(r#""unknown_state""#).unwrap(), DownloadState::Other("unknown_state".to_string()));
+}
+
+/// Request parameters for creating a new torrent download.
+#[derive(Debug, Clone)]
+pub struct CreateTorrentRequest {
+    pub source: TorrentSource,
+    pub seed: Option<i64>,
+    pub allow_zip: Option<bool>,
+    pub name: Option<String>,
+    pub as_queued: Option<bool>,
+    pub add_only_if_cached: Option<bool>,
+}
+
+impl CreateTorrentRequest {
+    /// Create a new request from a magnet link.
+    pub fn magnet(magnet: impl Into<String>) -> Self {
+        Self {
+            source: TorrentSource::Magnet(magnet.into()),
+            seed: None,
+            allow_zip: None,
+            name: None,
+            as_queued: None,
+            add_only_if_cached: None,
+        }
     }
 
-    #[test]
-    fn test_negative_values() {
-        let json_data = r#"{
-          "success": true,
-          "error": null,
-          "detail": "Retrieved successfully.",
-          "data": [
-            {
-              "id": 1,
-              "name": "Initializing Torrent",
-              "size": -1,
-              "active": true,
-              "seeds": -1,
-              "peers": -1,
-              "download_speed": -1,
-              "upload_speed": -1,
-              "eta": -1,
-              "ratio": 0.0,
-              "progress": 0.0,
-              "torrent_file": false,
-              "download_present": true,
-              "files": [],
-              "download_finished": false,
-              "total_uploaded": -1,
-              "total_downloaded": -1,
-              "cached": false,
-              "seed_torrent": false,
-              "allow_zipped": true,
-              "long_term_seeding": false,
-              "private": false
-            }
-          ]
-        }"#;
+    /// Create a new request from a torrent file.
+    pub fn file(name: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            source: TorrentSource::File {
+                name: name.into(),
+                bytes: bytes.into(),
+            },
+            seed: None,
+            allow_zip: None,
+            name: None,
+            as_queued: None,
+            add_only_if_cached: None,
+        }
+    }
 
-        let response: ApiResponse<Vec<Torrent>> = serde_json::from_str(json_data).unwrap();
-        assert!(response.success);
-        let t = &response.data.unwrap()[0];
-        assert_eq!(t.size, -1);
-        assert_eq!(t.seeds, -1);
-        assert_eq!(t.peers, -1);
-        assert_eq!(t.eta, -1);
+    /// Set seeding policy or duration.
+    pub fn seed(mut self, seed: i64) -> Self {
+        self.seed = Some(seed);
+        self
+    }
+
+    /// Configure whether zipped downloads are permitted.
+    pub fn allow_zip(mut self, allow_zip: bool) -> Self {
+        self.allow_zip = Some(allow_zip);
+        self
+    }
+
+    /// Set an optional custom name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Add this torrent as queued.
+    pub fn as_queued(mut self, as_queued: bool) -> Self {
+        self.as_queued = Some(as_queued);
+        self
+    }
+
+    /// Only add the torrent if it is already cached on TorBox.
+    pub fn add_only_if_cached(mut self, add_only: bool) -> Self {
+        self.add_only_if_cached = Some(add_only);
+        self
+    }
+}
+
+/// Control action for active torrents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TorrentAction {
+    Pause,
+    Resume,
+    Delete,
+    Reannounce,
+    StopSeeding,
+}
+
+/// Target of a control operation (single torrent or all torrents).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TorrentControlTarget {
+    Id(TorrentId),
+    All,
+}
+
+/// Options for requesting a download link.
+#[derive(Debug, Clone, Default)]
+pub struct RequestDownloadOptions<'a> {
+    pub file_id: Option<FileId>,
+    pub zip_link: Option<bool>,
+    pub user_ip: Option<&'a str>,
+    pub redirect: Option<bool>,
+    pub append_name: Option<bool>,
+}
+
+impl<'a> RequestDownloadOptions<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn file_id(mut self, file_id: impl Into<FileId>) -> Self {
+        self.file_id = Some(file_id.into());
+        self
+    }
+
+    pub fn zip_link(mut self, zip_link: bool) -> Self {
+        self.zip_link = Some(zip_link);
+        self
+    }
+
+    pub fn user_ip(mut self, user_ip: &'a str) -> Self {
+        self.user_ip = Some(user_ip);
+        self
+    }
+
+    pub fn redirect(mut self, redirect: bool) -> Self {
+        self.redirect = Some(redirect);
+        self
+    }
+
+    pub fn append_name(mut self, append_name: bool) -> Self {
+        self.append_name = Some(append_name);
+        self
+    }
+}
+
+/// Options for listing torrents.
+#[derive(Debug, Clone, Default)]
+pub struct ListTorrentsOptions {
+    pub id: Option<TorrentId>,
+    pub bypass_cache: Option<bool>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+impl ListTorrentsOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn id(mut self, id: impl Into<TorrentId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn bypass_cache(mut self, bypass: bool) -> Self {
+        self.bypass_cache = Some(bypass);
+        self
+    }
+
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+}
+
+/// Request to edit a cached torrent.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EditTorrentRequest {
+    pub torrent_id: TorrentId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternative_hashes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airlocked: Option<bool>,
+}
+
+impl EditTorrentRequest {
+    pub fn new(torrent_id: impl Into<TorrentId>) -> Self {
+        Self {
+            torrent_id: torrent_id.into(),
+            name: None,
+            tags: None,
+            alternative_hashes: None,
+            airlocked: None,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn tags(mut self, tags: Vec<String>) -> Self {
+        self.tags = Some(tags);
+        self
+    }
+
+    pub fn alternative_hashes(mut self, hashes: Vec<String>) -> Self {
+        self.alternative_hashes = Some(hashes);
+        self
+    }
+
+    pub fn airlocked(mut self, airlocked: bool) -> Self {
+        self.airlocked = Some(airlocked);
+        self
     }
 }

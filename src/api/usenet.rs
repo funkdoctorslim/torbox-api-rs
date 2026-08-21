@@ -1,197 +1,88 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, usenet::*};
 use reqwest::multipart;
 use serde::Serialize;
-use typed_builder::TypedBuilder;
 
-/// Actions that can be performed on a Usenet download.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum UsenetAction {
-    Pause,
-    Resume,
-    Delete,
-}
-
-/// The target of a Usenet control action.
-#[derive(Debug, Clone)]
-pub enum UsenetControlTarget {
-    Id(u64),
-    All,
-}
-
-/// The source for creating a new Usenet download.
-#[derive(Debug, Clone)]
-pub enum UsenetSource {
-    /// An accessible link to an NZB file.
-    Link(String),
-    /// A raw `.nzb` file. (Filename, File Content)
-    File { name: String, content: Vec<u8> },
-}
-
-/// Request builder for creating a Usenet download.
-#[derive(TypedBuilder, Debug)]
-pub struct CreateUsenetRequest {
-    /// The source of the NZB (Link or File).
-    pub source: UsenetSource,
-
-    /// Optional name for the Usenet download.
-    #[builder(default, setter(into, strip_option))]
-    pub name: Option<String>,
-
-    /// Password to send to Usenet client for RAR extraction.
-    #[builder(default, setter(into, strip_option))]
-    pub password: Option<String>,
-
-    /// Post processing option (default is -1).
-    #[builder(default, setter(strip_option))]
-    pub post_processing: Option<i32>,
-
-    /// Instantly queue this download.
-    #[builder(default, setter(strip_option))]
-    pub as_queued: Option<bool>,
-
-    /// Only add if cached.
-    #[builder(default, setter(strip_option))]
-    pub add_only_if_cached: Option<bool>,
-}
-
-/// Request options for editing a Usenet download.
-#[derive(TypedBuilder, Debug)]
-pub struct EditUsenetRequest {
-    pub usenet_download_id: u64,
-    #[builder(default, setter(into, strip_option))]
-    pub name: Option<String>,
-    #[builder(default, setter(strip_option))]
-    pub tags: Option<Vec<String>>,
-    #[builder(default, setter(strip_option))]
-    pub alternative_hashes: Option<Vec<String>>,
-}
-
-/// Options for requesting a Usenet download link.
-#[derive(TypedBuilder, Debug, Default)]
-pub struct RequestUsenetDlOptions<'a> {
-    #[builder(default)]
-    pub file_ids: Vec<u64>,
-
-    #[builder(default, setter(strip_option))]
-    pub zip_link: Option<bool>,
-
-    #[builder(default, setter(strip_option))]
-    pub user_ip: Option<&'a str>,
-
-    #[builder(default, setter(strip_option))]
-    pub redirect: Option<bool>,
-
-    #[builder(default, setter(strip_option))]
-    pub append_name: Option<bool>,
-}
+use crate::error::{Result, TorBoxError};
+use crate::http::HttpClient;
+use crate::models::id::UsenetId;
+use crate::models::usenet::{
+    CreateUsenetRequest, CreateUsenetResponse, EditUsenetRequest, ListUsenetOptions,
+    RequestUsenetDownloadOptions, UsenetAccountInfo, UsenetAction, UsenetConnectionInfo,
+    UsenetControlTarget, UsenetDownload, UsenetResetPasswordResponse, UsenetSource,
+};
 
 /// Namespace for Usenet operations.
 pub struct Usenet<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> Usenet<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Retrieve all of your Usenet downloads.
+    /// Retrieve a list of usenet downloads in the account (`GET /v1/api/usenet/mylist`).
     #[tracing::instrument(skip(self))]
-    pub async fn list(&self, bypass_cache: Option<bool>) -> Result<Vec<UsenetDownload>> {
-        let mut url = self.client.base_url().join("usenet/mylist")?;
-        
-        if let Some(bypass) = bypass_cache {
-            url.query_pairs_mut().append_pair("bypass_cache", &bypass.to_string());
+    pub async fn list(&self, opts: ListUsenetOptions) -> Result<Vec<UsenetDownload>> {
+        let mut url = self.http.url("usenet/mylist")?;
+        if let Some(id) = opts.id {
+            url.query_pairs_mut()
+                .append_pair("id", &id.get().to_string());
+        }
+        if let Some(bypass) = opts.bypass_cache {
+            url.query_pairs_mut()
+                .append_pair("bypass_cache", &bypass.to_string());
+        }
+        if let Some(offset) = opts.offset {
+            url.query_pairs_mut()
+                .append_pair("offset", &offset.to_string());
+        }
+        if let Some(limit) = opts.limit {
+            url.query_pairs_mut()
+                .append_pair("limit", &limit.to_string());
         }
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<Vec<UsenetDownload>> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 
-    /// Create a new Usenet download.
+    /// Retrieve a specific usenet download by its ID (`GET /v1/api/usenet/mylist?id=...`).
+    #[tracing::instrument(skip(self))]
+    pub async fn get(&self, id: UsenetId) -> Result<Option<UsenetDownload>> {
+        let list = self.list(ListUsenetOptions::new().id(id)).await?;
+        Ok(list.into_iter().find(|u| u.id == id))
+    }
+
+    /// Create a new usenet download synchronously (`POST /v1/api/usenet/createusenetdownload`).
     #[tracing::instrument(skip(self, req))]
     pub async fn create(&self, req: CreateUsenetRequest) -> Result<CreateUsenetResponse> {
-        let url = self.client.base_url().join("usenet/createusenetdownload")?;
-        let form = self.build_create_form(req);
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<CreateUsenetResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no Usenet data".to_string(),
-        })
+        self.create_internal("usenet/createusenetdownload", req)
+            .await
     }
 
-    /// Async create a new Usenet download.
+    /// Create a new usenet download asynchronously (`POST /v1/api/usenet/asynccreateusenetdownload`).
     #[tracing::instrument(skip(self, req))]
     pub async fn async_create(&self, req: CreateUsenetRequest) -> Result<CreateUsenetResponse> {
-        let url = self.client.base_url().join("usenet/asynccreateusenetdownload")?;
-        let form = self.build_create_form(req);
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<CreateUsenetResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no Usenet data".to_string(),
-        })
+        self.create_internal("usenet/asynccreateusenetdownload", req)
+            .await
     }
 
-    fn build_create_form(&self, req: CreateUsenetRequest) -> multipart::Form {
+    async fn create_internal(
+        &self,
+        path: &str,
+        req: CreateUsenetRequest,
+    ) -> Result<CreateUsenetResponse> {
         let mut form = multipart::Form::new();
+
         match req.source {
             UsenetSource::Link(link) => {
                 form = form.text("link", link);
             }
-            UsenetSource::File { name, content } => {
-                let part = multipart::Part::bytes(content).file_name(name);
+            UsenetSource::File { name, bytes } => {
+                let part = multipart::Part::bytes(bytes).file_name(name);
                 form = form.part("file", part);
             }
         }
+
         if let Some(name) = req.name {
             form = form.text("name", name);
         }
@@ -207,208 +98,127 @@ impl<'a> Usenet<'a> {
         if let Some(add_only_if_cached) = req.add_only_if_cached {
             form = form.text("add_only_if_cached", add_only_if_cached.to_string());
         }
-        form
+
+        let http_req = self.http.post(path)?.multipart(form);
+        self.http.execute_json(http_req).await
     }
 
-    /// Control the state of a Usenet download.
+    /// Control an active usenet download or all usenet downloads (`POST /v1/api/usenet/controlusenetdownload`).
     #[tracing::instrument(skip(self))]
     pub async fn control(&self, target: UsenetControlTarget, action: UsenetAction) -> Result<()> {
-        let url = self.client.base_url().join("usenet/controlusenetdownload")?;
-
         #[derive(Serialize)]
         struct ControlReq {
             #[serde(skip_serializing_if = "Option::is_none")]
             usenet_id: Option<u64>,
-            #[serde(rename = "operation")]
-            action: UsenetAction,
+            operation: UsenetAction,
             #[serde(skip_serializing_if = "Option::is_none")]
             all: Option<bool>,
         }
 
         let (usenet_id, all) = match target {
-            UsenetControlTarget::Id(id) => (Some(id), None),
+            UsenetControlTarget::Id(id) => (Some(id.get()), None),
             UsenetControlTarget::All => (None, Some(true)),
         };
 
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&ControlReq { usenet_id, action, all })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
+        let req = self
+            .http
+            .post("usenet/controlusenetdownload")?
+            .json(&ControlReq {
+                usenet_id,
+                operation: action,
+                all,
             });
-        }
-
-        Ok(())
+        self.http.execute_empty(req).await
     }
 
-    /// Request a download link for a Usenet item.
+    /// Request a download link for a usenet item (`GET /v1/api/usenet/requestdl`).
     #[tracing::instrument(skip(self))]
-    pub async fn request_dl(&self, usenet_id: u64, opts: RequestUsenetDlOptions<'_>) -> Result<String> {
-        let mut url = self.client.base_url().join("usenet/requestdl")?;
+    pub async fn request_download(
+        &self,
+        usenet_id: UsenetId,
+        opts: RequestUsenetDownloadOptions<'_>,
+    ) -> Result<String> {
+        let token = self.http.api_key().ok_or_else(|| {
+            TorBoxError::Config("API key is required to request download links".to_string())
+        })?;
 
-        url.query_pairs_mut().append_pair("token", self.client.token());
-        url.query_pairs_mut().append_pair("usenet_id", &usenet_id.to_string());
+        let mut url = self.http.url("usenet/requestdl")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("token", token.as_str());
+            pairs.append_pair("usenet_id", &usenet_id.get().to_string());
 
-        if !opts.file_ids.is_empty() {
-            let fids = opts.file_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
-            url.query_pairs_mut().append_pair("file_id", &fids);
-        }
-        if let Some(zip) = opts.zip_link {
-            url.query_pairs_mut().append_pair("zip_link", &zip.to_string());
-        }
-        if let Some(user_ip) = opts.user_ip {
-            url.query_pairs_mut().append_pair("user_ip", user_ip);
-        }
-        if let Some(redirect) = opts.redirect {
-            url.query_pairs_mut().append_pair("redirect", &redirect.to_string());
-        }
-        if let Some(append_name) = opts.append_name {
-            url.query_pairs_mut().append_pair("append_name", &append_name.to_string());
-        }
-
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<String> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
+            if let Some(file_id) = opts.file_id {
+                pairs.append_pair("file_id", &file_id.get().to_string());
+            }
+            if let Some(zip_link) = opts.zip_link {
+                pairs.append_pair("zip_link", &zip_link.to_string());
+            }
+            if let Some(user_ip) = opts.user_ip {
+                pairs.append_pair("user_ip", user_ip);
+            }
+            if let Some(redirect) = opts.redirect {
+                pairs.append_pair("redirect", &redirect.to_string());
+            }
+            if let Some(append_name) = opts.append_name {
+                pairs.append_pair("append_name", &append_name.to_string());
+            }
         }
 
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no download link".to_string(),
-        })
+        let req = self.http.get_url(url);
+        self.http.execute_download_link(req).await
     }
 
-    /// Edit a Usenet download item.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn edit(&self, req: EditUsenetRequest) -> Result<()> {
-        let url = self.client.base_url().join("usenet/editusenetdownload")?;
-
+    /// Check cached availability of usenet items in batch (`POST /v1/api/usenet/checkcached`).
+    #[tracing::instrument(skip(self, hashes))]
+    pub async fn check_cached(
+        &self,
+        hashes: &[impl AsRef<str>],
+        list_files: bool,
+    ) -> Result<serde_json::Value> {
         #[derive(Serialize)]
-        struct EditReq {
-            usenet_download_id: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            name: Option<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tags: Option<Vec<String>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            alternative_hashes: Option<Vec<String>>,
+        struct CheckCachedReq<'a> {
+            hashes: Vec<&'a str>,
         }
 
-        let edit_req = EditReq {
-            usenet_download_id: req.usenet_download_id,
-            name: req.name,
-            tags: req.tags,
-            alternative_hashes: req.alternative_hashes,
-        };
+        let hash_refs: Vec<&str> = hashes.iter().map(|h| h.as_ref()).collect();
+        let mut url = self.http.url("usenet/checkcached")?;
+        url.query_pairs_mut()
+            .append_pair("format", "object")
+            .append_pair("list_files", &list_files.to_string());
 
-        let response = self.client.reqwest_client()
-            .put(url)
-            .json(&edit_req)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(())
+        let req = self
+            .http
+            .post_url(url)
+            .json(&CheckCachedReq { hashes: hash_refs });
+        self.http.execute_json(req).await
     }
 
-    /// Get News Server Connection Information.
+    /// Edit metadata and tags for an existing cached usenet download (`PUT /v1/api/usenet/editusenetdownload`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_news_server_connection(&self) -> Result<UsenetConnectionInfo> {
-        let url = self.client.base_url().join("usenet/provider/connection")?;
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<UsenetConnectionInfo> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no connection information".to_string(),
-        })
+    pub async fn edit(&self, req: EditUsenetRequest) -> Result<()> {
+        let http_req = self.http.put("usenet/editusenetdownload")?.json(&req);
+        self.http.execute_empty(http_req).await
     }
 
-    /// Get News Server Account details.
+    /// Retrieve news server / provider connection info (`GET /v1/api/usenet/provider/connection`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_news_server_account(&self) -> Result<UsenetAccountInfo> {
-        let url = self.client.base_url().join("usenet/provider/account")?;
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<UsenetAccountInfo> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no account details".to_string(),
-        })
+    pub async fn provider_connection(&self) -> Result<UsenetConnectionInfo> {
+        let req = self.http.get("usenet/provider/connection")?;
+        self.http.execute_json(req).await
     }
 
-    /// Reset News Server Account Password.
+    /// Retrieve news server / provider account info (`GET /v1/api/usenet/provider/account`).
     #[tracing::instrument(skip(self))]
-    pub async fn reset_news_server_password(&self) -> Result<UsenetResetPasswordResponse> {
-        let url = self.client.base_url().join("usenet/provider/account/resetpw")?;
-        let response = self.client.reqwest_client()
-            .post(url)
-            .send()
-            .await?;
+    pub async fn provider_account(&self) -> Result<UsenetAccountInfo> {
+        let req = self.http.get("usenet/provider/account")?;
+        self.http.execute_json(req).await
+    }
 
-        let status = response.status();
-        let body: ApiResponse<UsenetResetPasswordResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no password reset response".to_string(),
-        })
+    /// Reset news server / provider account password (`POST /v1/api/usenet/provider/account/resetpw`).
+    #[tracing::instrument(skip(self))]
+    pub async fn provider_reset_password(&self) -> Result<UsenetResetPasswordResponse> {
+        let req = self.http.post("usenet/provider/account/resetpw")?;
+        self.http.execute_json(req).await
     }
 }

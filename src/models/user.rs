@@ -1,94 +1,90 @@
+use crate::auth::SessionToken;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// Represents user profile data returned by `user/me`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserData {
-    #[serde(default)]
-    pub id: u64,
-    #[serde(default)]
-    pub auth_id: Option<String>,
-    #[serde(default)]
-    pub email: Option<String>,
-    #[serde(default)]
-    pub plan: Option<u32>,
-    #[serde(default)]
-    pub total_downloaded: Option<u64>,
-    #[serde(default)]
-    pub user_referral: Option<String>,
-    #[serde(default)]
-    pub base_settings: Option<BaseSettings>,
-    #[serde(default)]
-    pub created_at: Option<String>,
-    #[serde(default)]
-    pub updated_at: Option<String>,
-}
-
-/// Base settings for a TorBox user account.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct BaseSettings {
-    #[serde(default)]
-    pub email_notifications: Option<bool>,
-    #[serde(default)]
-    pub web_notifications: Option<bool>,
-    #[serde(default)]
-    pub mobile_notifications: Option<bool>,
-    #[serde(default)]
-    pub rss_notifications: Option<bool>,
-    #[serde(default)]
-    pub download_speed_in_tab: Option<bool>,
-    #[serde(default)]
-    pub show_tracker_in_torrents: Option<bool>,
-    #[serde(default)]
-    pub stremio_quality: Option<Vec<i64>>,
-    #[serde(default)]
-    pub stremio_resolution: Option<Vec<i64>>,
-    #[serde(default)]
-    pub stremio_language: Option<Vec<i64>>,
-    #[serde(default)]
-    pub stremio_cache: Option<Vec<i64>>,
-    #[serde(default)]
-    pub stremio_size_lower: Option<i64>,
-    #[serde(default)]
-    pub google_drive_folder_id: Option<String>,
-    #[serde(default)]
-    pub onedrive_save_path: Option<String>,
-    #[serde(default)]
-    pub discord_id: Option<String>,
-    #[serde(default)]
-    pub discord_notifications: Option<bool>,
-    #[serde(default)]
-    pub stremio_allow_adult: Option<bool>,
-    #[serde(default)]
-    pub stremio_seed_torrents: Option<i64>,
-    #[serde(default)]
-    pub seed_torrents: Option<i64>,
-    #[serde(default)]
-    pub allow_zipped: Option<bool>,
-    #[serde(default)]
-    pub stremio_allow_zipped: Option<bool>,
-    #[serde(default)]
-    pub onefichier_folder_id: Option<String>,
-    #[serde(default)]
-    pub gofile_folder_id: Option<String>,
-    #[serde(default)]
-    pub jdownloader_notifications: Option<bool>,
-}
-
-/// Represents a search engine configuration for a user.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SearchEngine {
-    #[serde(default)]
+/// Profile and account data for the authenticated TorBox user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserProfile {
     pub id: Option<u64>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub search_url: Option<String>,
+    pub auth_id: Option<String>,
+    pub email: Option<String>,
+    pub plan: Option<u32>,
+    pub total_downloaded: Option<u64>,
+    pub is_subscribed: Option<bool>,
+    pub premium_expires_at: Option<String>,
+    pub customer: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub settings: Option<UserSettings>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// User account preferences and behavior settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct UserSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_delete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rss_notification: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_notifications: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_notifications: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tg_notifications: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Summary bandwidth and usage statistics for a user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserStats {
+    pub total_bytes_downloaded: Option<u64>,
+    pub total_bytes_downloaded_month: Option<u64>,
+    pub total_bytes_downloaded_day: Option<u64>,
+    pub total_torrents: Option<u64>,
+    pub total_web_downloads: Option<u64>,
+    pub total_usenet_downloads: Option<u64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Query parameters for retrieving detailed user statistics.
+#[derive(Debug, Clone, Default)]
+pub struct UserStatsOptions<'a> {
+    pub general: Option<bool>,
+    pub bandwidth: Option<bool>,
+    pub bandwidth_grouping: Option<&'a str>,
+}
+
+impl<'a> UserStatsOptions<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn general(mut self, general: bool) -> Self {
+        self.general = Some(general);
+        self
+    }
+
+    pub fn bandwidth(mut self, bandwidth: bool) -> Self {
+        self.bandwidth = Some(bandwidth);
+        self
+    }
+
+    pub fn bandwidth_grouping(mut self, grouping: &'a str) -> Self {
+        self.bandwidth_grouping = Some(grouping);
+        self
+    }
 }
 
 /// Referral data for a user account.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReferralData {
     #[serde(default)]
     pub referral_code: Option<String>,
@@ -96,10 +92,12 @@ pub struct ReferralData {
     pub referral_count: Option<u64>,
     #[serde(default)]
     pub total_earned: Option<f64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// User subscription details.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSubscription {
     #[serde(default)]
     pub id: Option<u64>,
@@ -109,10 +107,12 @@ pub struct UserSubscription {
     pub expires_at: Option<String>,
     #[serde(default)]
     pub active: Option<bool>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// User transaction details.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserTransaction {
     #[serde(default)]
     pub id: Option<String>,
@@ -124,11 +124,13 @@ pub struct UserTransaction {
     pub status: Option<String>,
     #[serde(default)]
     pub date: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Device code auth start response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeviceCodeResponse {
+/// Device code authorization initiation response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAuthStartResponse {
     pub device_code: String,
     pub user_code: String,
     pub verification_uri: String,
@@ -138,9 +140,32 @@ pub struct DeviceCodeResponse {
     pub interval: u64,
 }
 
-/// Device code token poll response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Result of polling a device authorization code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceTokenResponse {
-    pub access_token: String,
-    pub token_type: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub access_token: Option<String>,
+    #[serde(default)]
+    pub session_token: Option<SessionToken>,
+    #[serde(default)]
+    pub token_type: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Response from refreshing an API or session token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshTokenResponse {
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub api_token: Option<String>,
+    #[serde(default)]
+    pub session_token: Option<SessionToken>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }

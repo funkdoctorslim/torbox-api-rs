@@ -1,381 +1,215 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, webdl::WebDownload};
-use reqwest::multipart;
 use serde::Serialize;
-use typed_builder::TypedBuilder;
 
-/// Actions that can be performed on a web download.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WebDlAction {
-    Pause,
-    Resume,
-    Delete,
-    Reannounce,
-}
+use crate::error::{Result, TorBoxError};
+use crate::http::HttpClient;
+use crate::models::id::WebDownloadId;
+use crate::models::webdl::{
+    CreateWebDownloadRequest, CreateWebDownloadResponse, EditWebDownloadRequest,
+    ListWebDownloadsOptions, RequestWebDownloadOptions, WebDownload, WebDownloadAction,
+    WebDownloadControlTarget,
+};
 
-/// The target of a control action.
-#[derive(Debug, Clone)]
-pub enum WebDlControlTarget {
-    Id(u64),
-    All,
-}
-
-/// Request builder for creating a web download.
-#[derive(TypedBuilder, Debug)]
-pub struct CreateWebDlRequest {
-    /// The link to the file.
-    pub link: String,
-
-    /// Optional password if the file requires it.
-    #[builder(default, setter(into, strip_option))]
-    pub password: Option<String>,
-
-    /// Optional name for the download.
-    #[builder(default, setter(into, strip_option))]
-    pub name: Option<String>,
-
-    /// Instantly queue this download (bypassed on free plan).
-    #[builder(default, setter(strip_option))]
-    pub as_queued: Option<bool>,
-
-    /// Only add if cached.
-    #[builder(default, setter(strip_option))]
-    pub add_only_if_cached: Option<bool>,
-}
-
-/// Namespace for Web Downloads operations.
+/// Namespace for Web Downloads (Debrid) operations.
 pub struct WebDl<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> WebDl<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Retrieve all of your web downloads.
+    /// Retrieve a list of web downloads in the account (`GET /v1/api/webdl/mylist`).
     #[tracing::instrument(skip(self))]
-    pub async fn list(&self, bypass_cache: Option<bool>) -> Result<Vec<WebDownload>> {
-        let mut url = self.client.base_url().join("webdl/mylist")?;
-        
-        if let Some(bypass) = bypass_cache {
-            url.query_pairs_mut().append_pair("bypass_cache", &bypass.to_string());
+    pub async fn list(&self, opts: ListWebDownloadsOptions) -> Result<Vec<WebDownload>> {
+        let mut url = self.http.url("webdl/mylist")?;
+        if let Some(id) = opts.id {
+            url.query_pairs_mut()
+                .append_pair("id", &id.get().to_string());
+        }
+        if let Some(bypass) = opts.bypass_cache {
+            url.query_pairs_mut()
+                .append_pair("bypass_cache", &bypass.to_string());
+        }
+        if let Some(offset) = opts.offset {
+            url.query_pairs_mut()
+                .append_pair("offset", &offset.to_string());
+        }
+        if let Some(limit) = opts.limit {
+            url.query_pairs_mut()
+                .append_pair("limit", &limit.to_string());
         }
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-            
-        let status = response.status();
-        let body: ApiResponse<Vec<WebDownload>> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 
-    /// Create a new web download.
+    /// Retrieve a specific web download by its ID (`GET /v1/api/webdl/mylist?id=...`).
     #[tracing::instrument(skip(self))]
-    pub async fn create(&self, req: CreateWebDlRequest) -> Result<crate::models::webdl::CreateWebDlResponse> {
-        let url = self.client.base_url().join("webdl/createwebdownload")?;
-        
-        let mut form = multipart::Form::new().text("link", req.link);
-        
-        if let Some(password) = req.password {
-            form = form.text("password", password);
-        }
-        
+    pub async fn get(&self, id: WebDownloadId) -> Result<Option<WebDownload>> {
+        let list = self.list(ListWebDownloadsOptions::new().id(id)).await?;
+        Ok(list.into_iter().find(|d| d.id == id))
+    }
+
+    /// Create a new web download synchronously (`POST /v1/api/webdl/createwebdownload`).
+    ///
+    /// Encoded as `application/x-www-form-urlencoded` per TorBox API contract.
+    #[tracing::instrument(skip(self, req))]
+    pub async fn create(&self, req: CreateWebDownloadRequest) -> Result<CreateWebDownloadResponse> {
+        self.create_internal("webdl/createwebdownload", req).await
+    }
+
+    /// Create a new web download asynchronously (`POST /v1/api/webdl/asynccreatewebdownload`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn async_create(
+        &self,
+        req: CreateWebDownloadRequest,
+    ) -> Result<CreateWebDownloadResponse> {
+        self.create_internal("webdl/asynccreatewebdownload", req)
+            .await
+    }
+
+    async fn create_internal(
+        &self,
+        path: &str,
+        req: CreateWebDownloadRequest,
+    ) -> Result<CreateWebDownloadResponse> {
+        let mut form = vec![("link", req.link)];
+
+        let name_str;
         if let Some(name) = req.name {
-            form = form.text("name", name);
+            name_str = name;
+            form.push(("name", name_str));
         }
 
+        let password_str;
+        if let Some(password) = req.password {
+            password_str = password;
+            form.push(("password", password_str));
+        }
+
+        let as_queued_str;
         if let Some(as_queued) = req.as_queued {
-            form = form.text("as_queued", as_queued.to_string());
+            as_queued_str = as_queued.to_string();
+            form.push(("as_queued", as_queued_str));
         }
 
-        if let Some(add_only_if_cached) = req.add_only_if_cached {
-            form = form.text("add_only_if_cached", add_only_if_cached.to_string());
+        let add_only_str;
+        if let Some(add_only) = req.add_only_if_cached {
+            add_only_str = add_only.to_string();
+            form.push(("add_only_if_cached", add_only_str));
         }
 
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<crate::models::webdl::CreateWebDlResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no web download data".to_string(),
-        })
+        let http_req = self.http.post(path)?.form(&form);
+        self.http.execute_json(http_req).await
     }
 
-    /// Control the state of a web download.
+    /// Control an active web download or all web downloads (`POST /v1/api/webdl/controlwebdownload`).
     #[tracing::instrument(skip(self))]
-    pub async fn control(&self, target: WebDlControlTarget, action: WebDlAction) -> Result<()> {
-        let url = self.client.base_url().join("webdl/controlwebdownload")?;
-        
+    pub async fn control(
+        &self,
+        target: WebDownloadControlTarget,
+        action: WebDownloadAction,
+    ) -> Result<()> {
         #[derive(Serialize)]
         struct ControlReq {
             #[serde(skip_serializing_if = "Option::is_none")]
             webdl_id: Option<u64>,
-            #[serde(rename = "operation")]
-            action: WebDlAction,
+            operation: WebDownloadAction,
             #[serde(skip_serializing_if = "Option::is_none")]
             all: Option<bool>,
         }
 
         let (webdl_id, all) = match target {
-            WebDlControlTarget::Id(id) => (Some(id), None),
-            WebDlControlTarget::All => (None, Some(true)),
+            WebDownloadControlTarget::Id(id) => (Some(id.get()), None),
+            WebDownloadControlTarget::All => (None, Some(true)),
         };
 
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&ControlReq { webdl_id, action, all })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
+        let req = self
+            .http
+            .post("webdl/controlwebdownload")?
+            .json(&ControlReq {
+                webdl_id,
+                operation: action,
+                all,
             });
-        }
-
-        Ok(())
+        self.http.execute_empty(req).await
     }
 
-    /// Async create a new web download.
+    /// Request a download link for a web download (`GET /v1/api/webdl/requestdl`).
     #[tracing::instrument(skip(self))]
-    pub async fn async_create(&self, req: CreateWebDlRequest) -> Result<crate::models::webdl::CreateWebDlResponse> {
-        let url = self.client.base_url().join("webdl/asynccreatewebdownload")?;
-        
-        let mut form = multipart::Form::new().text("link", req.link);
-        
-        if let Some(password) = req.password {
-            form = form.text("password", password);
-        }
-        
-        if let Some(name) = req.name {
-            form = form.text("name", name);
-        }
-
-        if let Some(as_queued) = req.as_queued {
-            form = form.text("as_queued", as_queued.to_string());
-        }
-
-        if let Some(add_only_if_cached) = req.add_only_if_cached {
-            form = form.text("add_only_if_cached", add_only_if_cached.to_string());
-        }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<crate::models::webdl::CreateWebDlResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no web download data".to_string(),
-        })
-    }
-
-    /// Request a download link for a web download file.
-    #[tracing::instrument(skip(self))]
-    pub async fn request_dl(
+    pub async fn request_download(
         &self,
-        web_id: u64,
-        file_ids: Vec<u64>,
-        zip_link: Option<bool>,
-        user_ip: Option<&str>,
-        redirect: Option<bool>,
-        append_name: Option<bool>,
+        web_id: WebDownloadId,
+        opts: RequestWebDownloadOptions<'_>,
     ) -> Result<String> {
-        let mut url = self.client.base_url().join("webdl/requestdl")?;
-        url.query_pairs_mut().append_pair("token", self.client.token());
-        url.query_pairs_mut().append_pair("web_id", &web_id.to_string());
-        
-        for fid in file_ids {
-            url.query_pairs_mut().append_pair("file_id", &fid.to_string());
-        }
-        if let Some(zip) = zip_link {
-            url.query_pairs_mut().append_pair("zip_link", &zip.to_string());
-        }
-        if let Some(ip) = user_ip {
-            url.query_pairs_mut().append_pair("user_ip", ip);
-        }
-        if let Some(r) = redirect {
-            url.query_pairs_mut().append_pair("redirect", &r.to_string());
-        }
-        if let Some(a) = append_name {
-            url.query_pairs_mut().append_pair("append_name", &a.to_string());
-        }
+        let token = self.http.api_key().ok_or_else(|| {
+            TorBoxError::Config("API key is required to request download links".to_string())
+        })?;
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
+        let mut url = self.http.url("webdl/requestdl")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("token", token.as_str());
+            pairs.append_pair("web_id", &web_id.get().to_string());
 
-        let status = response.status();
-
-        if status.is_redirection() {
-            if let Some(loc) = response.headers().get(reqwest::header::LOCATION) {
-                if let Ok(loc_str) = loc.to_str() {
-                    return Ok(loc_str.to_string());
-                }
+            if let Some(file_id) = opts.file_id {
+                pairs.append_pair("file_id", &file_id.get().to_string());
             }
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: "Redirected without a valid Location header".to_string(),
-            });
-        }
-
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        if let Some(data) = body.data {
-            if let Some(s) = data.as_str() {
-                return Ok(s.to_string());
-            } else {
-                return Ok(data.to_string());
+            if let Some(zip_link) = opts.zip_link {
+                pairs.append_pair("zip_link", &zip_link.to_string());
+            }
+            if let Some(user_ip) = opts.user_ip {
+                pairs.append_pair("user_ip", user_ip);
+            }
+            if let Some(redirect) = opts.redirect {
+                pairs.append_pair("redirect", &redirect.to_string());
+            }
+            if let Some(append_name) = opts.append_name {
+                pairs.append_pair("append_name", &append_name.to_string());
             }
         }
 
-        Err(TorBoxError::Api {
-            status: status.as_u16(),
-            message: "No data in response".to_string(),
-        })
+        let req = self.http.get_url(url);
+        self.http.execute_download_link(req).await
     }
 
-    /// Check cached availability of web downloads by hash.
-    #[tracing::instrument(skip(self))]
+    /// Check cached availability of web download links/hashes in batch (`POST /v1/api/webdl/checkcached`).
+    #[tracing::instrument(skip(self, hashes))]
     pub async fn check_cached(
         &self,
-        hashes: Vec<String>,
-        format: &str,
+        hashes: &[impl AsRef<str>],
         list_files: bool,
     ) -> Result<serde_json::Value> {
-        let mut url = self.client.base_url().join("webdl/checkcached")?;
+        #[derive(Serialize)]
+        struct CheckCachedReq<'a> {
+            hashes: Vec<&'a str>,
+        }
+
+        let hash_refs: Vec<&str> = hashes.iter().map(|h| h.as_ref()).collect();
+        let mut url = self.http.url("webdl/checkcached")?;
         url.query_pairs_mut()
-            .append_pair("format", format)
+            .append_pair("format", "object")
             .append_pair("list_files", &list_files.to_string());
 
-        #[derive(Serialize)]
-        struct CheckReq {
-            hashes: Vec<String>,
-        }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&CheckReq { hashes })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self
+            .http
+            .post_url(url)
+            .json(&CheckCachedReq { hashes: hash_refs });
+        self.http.execute_json(req).await
     }
 
-    /// Get a list of supported hosters.
+    /// Retrieve the list of supported debrid hosters (`GET /v1/api/webdl/hosters`).
     #[tracing::instrument(skip(self))]
     pub async fn hosters(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("webdl/hosters")?;
-        
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-            
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get("webdl/hosters")?;
+        self.http.execute_json(req).await
     }
 
-    /// Edit a web download.
+    /// Edit metadata and tags for an existing cached web download (`PUT /v1/api/webdl/editwebdownload`).
     #[tracing::instrument(skip(self))]
-    pub async fn edit(&self, webdl_id: u64, name: Option<&str>, tags: Option<Vec<String>>, alternative_hashes: Option<Vec<String>>) -> Result<()> {
-        let url = self.client.base_url().join("webdl/editwebdownload")?;
-        
-        #[derive(Serialize)]
-        struct EditReq<'a> {
-            webdl_id: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            name: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tags: Option<Vec<String>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            alternative_hashes: Option<Vec<String>>,
-        }
-
-        let response = self.client.reqwest_client()
-            .put(url)
-            .json(&EditReq { webdl_id, name, tags, alternative_hashes })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(())
+    pub async fn edit(&self, req: EditWebDownloadRequest) -> Result<()> {
+        let http_req = self.http.put("webdl/editwebdownload")?.json(&req);
+        self.http.execute_empty(http_req).await
     }
 }

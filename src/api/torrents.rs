@@ -1,551 +1,252 @@
-use crate::client::TorBoxClient;
-use crate::error::{TorBoxError, Result};
-use crate::models::{ApiResponse, torrents::Torrent};
 use reqwest::multipart;
 use serde::Serialize;
-use typed_builder::TypedBuilder;
 
-/// Actions that can be performed on a torrent.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TorrentAction {
-    Pause,
-    Resume,
-    Delete,
-    Reannounce,
-    #[serde(rename = "stop_seeding")]
-    StopSeeding,
-}
+use crate::error::{Result, TorBoxError};
+use crate::http::HttpClient;
+use crate::models::id::TorrentId;
+use crate::models::torrents::{
+    CreateTorrentRequest, CreateTorrentResponse, EditTorrentRequest, ListTorrentsOptions,
+    RequestDownloadOptions, Torrent, TorrentAction, TorrentControlTarget, TorrentSource,
+};
 
-/// The target of a control action.
-#[derive(Debug, Clone)]
-pub enum TorrentControlTarget {
-    Id(u64),
-    All,
-}
-
-/// The source for creating a new torrent.
-#[derive(Debug, Clone)]
-pub enum TorrentSource {
-    /// A magnet link.
-    Magnet(String),
-    /// A raw `.torrent` file. (Filename, File Content)
-    File { name: String, content: Vec<u8> },
-}
-
-/// Request builder for creating a torrent.
-#[derive(TypedBuilder, Debug)]
-pub struct CreateTorrentRequest {
-    /// The source of the torrent (Magnet or File).
-    pub source: TorrentSource,
-
-    /// Optional seeding time.
-    #[builder(default, setter(strip_option))]
-    pub seed_time: Option<u64>,
-
-    /// Optionally zip the files.
-    #[builder(default, setter(strip_option))]
-    pub allow_zip: Option<bool>,
-}
-
-/// Options for requesting a download link.
-#[derive(TypedBuilder, Debug, Default)]
-pub struct RequestDlOptions<'a> {
-    #[builder(default)]
-    pub file_ids: Vec<u64>,
-
-    #[builder(default, setter(strip_option))]
-    pub zip_link: Option<bool>,
-
-    #[builder(default, setter(strip_option))]
-    pub user_ip: Option<&'a str>,
-
-    #[builder(default, setter(strip_option))]
-    pub redirect: Option<bool>,
-
-    #[builder(default, setter(strip_option))]
-    pub append_name: Option<bool>,
-}
-
-/// Namespace for Torrents operations.
+/// Namespace for Torrent operations.
 pub struct Torrents<'a> {
-    client: &'a TorBoxClient,
+    pub(crate) http: &'a HttpClient,
 }
 
 impl<'a> Torrents<'a> {
-    pub(crate) fn new(client: &'a TorBoxClient) -> Self {
-        Self { client }
+    pub(crate) fn new(http: &'a HttpClient) -> Self {
+        Self { http }
     }
 
-    /// Retrieve all of your torrents.
+    /// Retrieve a list of torrents in the account (`GET /v1/api/torrents/mylist`).
     #[tracing::instrument(skip(self))]
-    pub async fn list(&self, bypass_cache: Option<bool>) -> Result<Vec<Torrent>> {
-        let mut url = self.client.base_url().join("torrents/mylist")?;
-        
-        if let Some(bypass) = bypass_cache {
-            url.query_pairs_mut().append_pair("bypass_cache", &bypass.to_string());
+    pub async fn list(&self, opts: ListTorrentsOptions) -> Result<Vec<Torrent>> {
+        let mut url = self.http.url("torrents/mylist")?;
+        if let Some(id) = opts.id {
+            url.query_pairs_mut()
+                .append_pair("id", &id.get().to_string());
+        }
+        if let Some(bypass) = opts.bypass_cache {
+            url.query_pairs_mut()
+                .append_pair("bypass_cache", &bypass.to_string());
+        }
+        if let Some(offset) = opts.offset {
+            url.query_pairs_mut()
+                .append_pair("offset", &offset.to_string());
+        }
+        if let Some(limit) = opts.limit {
+            url.query_pairs_mut()
+                .append_pair("limit", &limit.to_string());
         }
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-            
-        let status = response.status();
-        let body: ApiResponse<Vec<Torrent>> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 
-    /// Create a new torrent.
+    /// Retrieve a specific torrent by its ID (`GET /v1/api/torrents/mylist?id=...`).
     #[tracing::instrument(skip(self))]
-    pub async fn create(&self, req: CreateTorrentRequest) -> Result<crate::models::torrents::CreateTorrentResponse> {
-        let url = self.client.base_url().join("torrents/createtorrent")?;
-        
+    pub async fn get(&self, id: TorrentId) -> Result<Option<Torrent>> {
+        let list = self.list(ListTorrentsOptions::new().id(id)).await?;
+        Ok(list.into_iter().find(|t| t.id == id))
+    }
+
+    /// Create a new torrent synchronously (`POST /v1/api/torrents/createtorrent`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn create(&self, req: CreateTorrentRequest) -> Result<CreateTorrentResponse> {
+        self.create_internal("torrents/createtorrent", req).await
+    }
+
+    /// Create a new torrent asynchronously in the background (`POST /v1/api/torrents/asynccreatetorrent`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn async_create(&self, req: CreateTorrentRequest) -> Result<CreateTorrentResponse> {
+        self.create_internal("torrents/asynccreatetorrent", req)
+            .await
+    }
+
+    async fn create_internal(
+        &self,
+        path: &str,
+        req: CreateTorrentRequest,
+    ) -> Result<CreateTorrentResponse> {
         let mut form = multipart::Form::new();
-        
+
         match req.source {
             TorrentSource::Magnet(magnet) => {
                 form = form.text("magnet", magnet);
             }
-            TorrentSource::File { name, content } => {
-                let part = multipart::Part::bytes(content).file_name(name);
+            TorrentSource::File { name, bytes } => {
+                let part = multipart::Part::bytes(bytes).file_name(name);
                 form = form.part("file", part);
             }
         }
-        
-        if let Some(seed_time) = req.seed_time {
-            form = form.text("seed_time", seed_time.to_string());
+
+        if let Some(seed) = req.seed {
+            form = form.text("seed", seed.to_string());
         }
-        
         if let Some(allow_zip) = req.allow_zip {
             form = form.text("allow_zip", allow_zip.to_string());
         }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<crate::models::torrents::CreateTorrentResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
+        if let Some(name) = req.name {
+            form = form.text("name", name);
+        }
+        if let Some(as_queued) = req.as_queued {
+            form = form.text("as_queued", as_queued.to_string());
+        }
+        if let Some(add_only_if_cached) = req.add_only_if_cached {
+            form = form.text("add_only_if_cached", add_only_if_cached.to_string());
         }
 
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no torrent data".to_string(),
-        })
+        let http_req = self.http.post(path)?.multipart(form);
+        self.http.execute_json(http_req).await
     }
 
-    /// Async create a new torrent.
-    #[tracing::instrument(skip(self))]
-    pub async fn async_create(&self, req: CreateTorrentRequest) -> Result<crate::models::torrents::CreateTorrentResponse> {
-        let url = self.client.base_url().join("torrents/asynccreatetorrent")?;
-        
-        let mut form = multipart::Form::new();
-        
-        match req.source {
-            TorrentSource::Magnet(magnet) => {
-                form = form.text("magnet", magnet);
-            }
-            TorrentSource::File { name, content } => {
-                let part = multipart::Part::bytes(content).file_name(name);
-                form = form.part("file", part);
-            }
-        }
-        
-        if let Some(seed_time) = req.seed_time {
-            form = form.text("seed_time", seed_time.to_string());
-        }
-        
-        if let Some(allow_zip) = req.allow_zip {
-            form = form.text("allow_zip", allow_zip.to_string());
-        }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .multipart(form)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<crate::models::torrents::CreateTorrentResponse> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "API reported success but returned no torrent data".to_string(),
-        })
-    }
-
-    /// Control the state of a torrent.
+    /// Control an active torrent or all torrents (`POST /v1/api/torrents/controltorrent`).
     #[tracing::instrument(skip(self))]
     pub async fn control(&self, target: TorrentControlTarget, action: TorrentAction) -> Result<()> {
-        let url = self.client.base_url().join("torrents/controltorrent")?;
-        
         #[derive(Serialize)]
         struct ControlReq {
             #[serde(skip_serializing_if = "Option::is_none")]
             torrent_id: Option<u64>,
-            #[serde(rename = "operation")]
-            action: TorrentAction,
+            operation: TorrentAction,
             #[serde(skip_serializing_if = "Option::is_none")]
             all: Option<bool>,
         }
 
         let (torrent_id, all) = match target {
-            TorrentControlTarget::Id(id) => (Some(id), None),
+            TorrentControlTarget::Id(id) => (Some(id.get()), None),
             TorrentControlTarget::All => (None, Some(true)),
         };
 
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&ControlReq { torrent_id, action, all })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
+        let req = self
+            .http
+            .post("torrents/controltorrent")?
+            .json(&ControlReq {
+                torrent_id,
+                operation: action,
+                all,
             });
-        }
-
-        Ok(())
+        self.http.execute_empty(req).await
     }
 
-    /// Get a list of queued torrents.
+    /// Request a download link for a torrent or a specific file within it (`GET /v1/api/torrents/requestdl`).
     #[tracing::instrument(skip(self))]
-    pub async fn get_queued(&self) -> Result<Vec<Torrent>> {
-        let url = self.client.base_url().join("torrents/getqueued")?;
-        
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-            
-        let status = response.status();
-        let body: ApiResponse<Vec<Torrent>> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
-    }
-
-    /// Control a queued torrent.
-    #[tracing::instrument(skip(self))]
-    pub async fn control_queued(&self, torrent_id: u64, operation: TorrentAction) -> Result<()> {
-        let url = self.client.base_url().join("torrents/controlqueued")?;
-        
-        #[derive(Serialize)]
-        struct ControlQueuedReq {
-            torrent_id: u64,
-            operation: TorrentAction,
-        }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&ControlQueuedReq { torrent_id, operation })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(())
-    }
-
-    /// Request a download link for a torrent or file.
-    #[tracing::instrument(skip(self))]
-    pub async fn request_dl(
+    pub async fn request_download(
         &self,
-        torrent_id: u64,
-        file_ids: Vec<u64>,
-        zip_link: Option<bool>,
-        user_ip: Option<&str>,
-        redirect: Option<bool>,
-        append_name: Option<bool>,
+        torrent_id: TorrentId,
+        opts: RequestDownloadOptions<'_>,
     ) -> Result<String> {
-        let mut url = self.client.base_url().join("torrents/requestdl")?;
-        url.query_pairs_mut().append_pair("token", self.client.token());
-        url.query_pairs_mut().append_pair("torrent_id", &torrent_id.to_string());
-        
-        for fid in file_ids {
-            url.query_pairs_mut().append_pair("file_id", &fid.to_string());
-        }
-        if let Some(zip) = zip_link {
-            url.query_pairs_mut().append_pair("zip_link", &zip.to_string());
-        }
-        if let Some(ip) = user_ip {
-            url.query_pairs_mut().append_pair("user_ip", ip);
-        }
-        if let Some(r) = redirect {
-            url.query_pairs_mut().append_pair("redirect", &r.to_string());
-        }
-        if let Some(a) = append_name {
-            url.query_pairs_mut().append_pair("append_name", &a.to_string());
-        }
+        let token = self.http.api_key().ok_or_else(|| {
+            TorBoxError::Config("API key is required to request download links".to_string())
+        })?;
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
+        let mut url = self.http.url("torrents/requestdl")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("token", token.as_str());
+            pairs.append_pair("torrent_id", &torrent_id.get().to_string());
 
-        let status = response.status();
-
-        if status.is_redirection() {
-            if let Some(loc) = response.headers().get(reqwest::header::LOCATION) {
-                if let Ok(loc_str) = loc.to_str() {
-                    return Ok(loc_str.to_string());
-                }
+            if let Some(file_id) = opts.file_id {
+                pairs.append_pair("file_id", &file_id.get().to_string());
             }
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: "Redirected without a valid Location header".to_string(),
-            });
-        }
-
-        // Sometimes the data is just the URL string
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        if let Some(data) = body.data {
-            if let Some(s) = data.as_str() {
-                return Ok(s.to_string());
-            } else {
-                return Ok(data.to_string());
+            if let Some(zip_link) = opts.zip_link {
+                pairs.append_pair("zip_link", &zip_link.to_string());
+            }
+            if let Some(user_ip) = opts.user_ip {
+                pairs.append_pair("user_ip", user_ip);
+            }
+            if let Some(redirect) = opts.redirect {
+                pairs.append_pair("redirect", &redirect.to_string());
+            }
+            if let Some(append_name) = opts.append_name {
+                pairs.append_pair("append_name", &append_name.to_string());
             }
         }
 
-        Err(TorBoxError::Api {
-            status: status.as_u16(),
-            message: "No data in response".to_string(),
-        })
+        let req = self.http.get_url(url);
+        self.http.execute_download_link(req).await
     }
 
-    /// Request a download link using an options builder.
-    #[tracing::instrument(skip(self))]
-    pub async fn request_download(&self, torrent_id: u64, opts: RequestDlOptions<'_>) -> Result<String> {
-        self.request_dl(torrent_id, opts.file_ids, opts.zip_link, opts.user_ip, opts.redirect, opts.append_name).await
-    }
-
-    /// Request a download link directly for a `Torrent`.
-    #[tracing::instrument(skip(self, torrent))]
-    pub async fn request_download_for(&self, torrent: &Torrent, opts: RequestDlOptions<'_>) -> Result<String> {
-        self.request_download(torrent.id, opts).await
-    }
-
-    /// Check cached availability of torrents by hash.
-    #[tracing::instrument(skip(self))]
+    /// Check cached availability of torrent hashes in batch (`POST /v1/api/torrents/checkcached`).
+    #[tracing::instrument(skip(self, hashes))]
     pub async fn check_cached(
         &self,
-        hashes: Vec<String>,
-        format: &str,
+        hashes: &[impl AsRef<str>],
         list_files: bool,
     ) -> Result<serde_json::Value> {
-        let mut url = self.client.base_url().join("torrents/checkcached")?;
+        #[derive(Serialize)]
+        struct CheckCachedReq<'a> {
+            hashes: Vec<&'a str>,
+        }
+
+        let hash_refs: Vec<&str> = hashes.iter().map(|h| h.as_ref()).collect();
+        let mut url = self.http.url("torrents/checkcached")?;
         url.query_pairs_mut()
-            .append_pair("format", format)
+            .append_pair("format", "object")
             .append_pair("list_files", &list_files.to_string());
 
-        #[derive(Serialize)]
-        struct CheckReq {
-            hashes: Vec<String>,
-        }
-
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&CheckReq { hashes })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self
+            .http
+            .post_url(url)
+            .json(&CheckCachedReq { hashes: hash_refs });
+        self.http.execute_json(req).await
     }
 
-    /// Export torrent data (magnet or file).
+    /// Export torrent metadata as a `.torrent` file or magnet link (`GET /v1/api/torrents/exportdata`).
     #[tracing::instrument(skip(self))]
-    pub async fn export_data(&self, torrent_id: u64, export_type: &str) -> Result<String> {
-        let mut url = self.client.base_url().join("torrents/exportdata")?;
+    pub async fn export_data(&self, torrent_id: TorrentId, export_type: &str) -> Result<String> {
+        let mut url = self.http.url("torrents/exportdata")?;
         url.query_pairs_mut()
-            .append_pair("torrent_id", &torrent_id.to_string())
+            .append_pair("torrent_id", &torrent_id.get().to_string())
             .append_pair("type", export_type);
 
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        
-        if let Some(data) = body.data {
-            if let Some(s) = data.as_str() {
-                return Ok(s.to_string());
-            } else {
-                return Ok(data.to_string());
-            }
-        }
-        
-        Ok("".to_string())
+        let req = self.http.get_url(url);
+        self.http.execute_text(req).await
     }
 
-    /// Convert magnet link to torrent file content.
-    #[tracing::instrument(skip(self))]
+    /// Convert a magnet URI to `.torrent` file data (`POST /v1/api/torrents/magnettofile`).
+    #[tracing::instrument(skip(self, magnet))]
     pub async fn magnet_to_file(&self, magnet: &str) -> Result<String> {
-        let url = self.client.base_url().join("torrents/magnettofile")?;
-        
         #[derive(Serialize)]
         struct MagnetReq<'a> {
             magnet: &'a str,
         }
 
-        let response = self.client.reqwest_client()
-            .post(url)
-            .json(&MagnetReq { magnet })
-            .send()
-            .await?;
+        let req = self
+            .http
+            .post("torrents/magnettofile")?
+            .json(&MagnetReq { magnet });
+        self.http.execute_text(req).await
+    }
 
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+    /// Edit metadata and tags for an existing cached torrent (`PUT /v1/api/torrents/edittorrent`).
+    #[tracing::instrument(skip(self))]
+    pub async fn edit(&self, req: EditTorrentRequest) -> Result<()> {
+        let http_req = self.http.put("torrents/edittorrent")?.json(&req);
+        self.http.execute_empty(http_req).await
+    }
 
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        
-        if let Some(data) = body.data {
-            if let Some(s) = data.as_str() {
-                return Ok(s.to_string());
-            } else {
-                return Ok(data.to_string());
+    /// Retrieve torrent metadata and peer information (`GET /v1/api/torrents/torrentinfo`).
+    #[tracing::instrument(skip(self))]
+    pub async fn info(
+        &self,
+        hash: &str,
+        timeout: Option<u64>,
+        use_cache_lookup: Option<bool>,
+    ) -> Result<serde_json::Value> {
+        let mut url = self.http.url("torrents/torrentinfo")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("hash", hash);
+            if let Some(t) = timeout {
+                pairs.append_pair("timeout", &t.to_string());
+            }
+            if let Some(cache) = use_cache_lookup {
+                pairs.append_pair("use_cache_lookup", &cache.to_string());
             }
         }
-        
-        Ok("".to_string())
-    }
 
-    /// Edit a torrent.
-    #[tracing::instrument(skip(self))]
-    pub async fn edit(&self, torrent_id: u64, name: Option<&str>, tags: Option<Vec<String>>, alternative_hashes: Option<Vec<String>>) -> Result<()> {
-        let url = self.client.base_url().join("torrents/edittorrent")?;
-        
-        #[derive(Serialize)]
-        struct EditReq<'a> {
-            torrent_id: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            name: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tags: Option<Vec<String>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            alternative_hashes: Option<Vec<String>>,
-        }
-
-        let response = self.client.reqwest_client()
-            .put(url)
-            .json(&EditReq { torrent_id, name, tags, alternative_hashes })
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(())
-    }
-
-    /// Get torrent info.
-    #[tracing::instrument(skip(self))]
-    pub async fn info(&self, hash: &str, timeout: Option<u64>, use_cache_lookup: Option<bool>) -> Result<serde_json::Value> {
-        let mut url = self.client.base_url().join("torrents/torrentinfo")?;
-        url.query_pairs_mut().append_pair("hash", hash);
-        if let Some(t) = timeout {
-            url.query_pairs_mut().append_pair("timeout", &t.to_string());
-        }
-        if let Some(u) = use_cache_lookup {
-            url.query_pairs_mut().append_pair("use_cache_lookup", &u.to_string());
-        }
-
-        let response = self.client.reqwest_client()
-            .get(url)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-
-        Ok(body.data.unwrap_or_default())
+        let req = self.http.get_url(url);
+        self.http.execute_json(req).await
     }
 }
