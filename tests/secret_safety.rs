@@ -153,13 +153,22 @@ fn test_request_and_response_structs_debug_redaction() {
 
     let rss_item = RssFeedItem {
         id: Some(1),
-        title: Some("Private Item".to_string()),
+        created_at: None,
+        rss_name: Some("Private Feed".to_string()),
+        rss_url: Some("https://tracker.example.com/rss?passkey=rss_url_secret".to_string()),
+        ignored: Some(false),
+        downloaded: Some(true),
         link: Some("https://tracker.example.com/file?passkey=item_secret".to_string()),
-        pub_date: None,
-        description: None,
+        name: Some("Private Item".to_string()),
+        status: Some("downloaded".to_string()),
+        status_message: None,
+        seed_torrents: None,
+        item_type: Some("torrent".to_string()),
         extra: Default::default(),
     };
-    assert!(!format!("{rss_item:?}").contains("item_secret"));
+    let rss_item_debug = format!("{rss_item:?}");
+    assert!(!rss_item_debug.contains("rss_url_secret"));
+    assert!(!rss_item_debug.contains("item_secret"));
 
     let stream_details = StreamDetails {
         id: Some(1),
