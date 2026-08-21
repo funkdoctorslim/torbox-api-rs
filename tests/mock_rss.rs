@@ -21,7 +21,9 @@ async fn test_rss_add_and_modify_typed_contracts() {
 
     let mock_modify = server
         .mock("POST", "/v1/api/rss/modifyrss")
-        .match_body(r#"{"rss_feed_id":77,"rss_type":"torrent","dont_older_than":7,"torrent_seeding":2}"#)
+        .match_body(
+            r#"{"rss_feed_id":77,"rss_type":"torrent","dont_older_than":7,"torrent_seeding":2}"#,
+        )
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"detail":"Feed modified","data":null}"#)
@@ -63,9 +65,7 @@ async fn test_rss_control_operations() {
         mocks.push(
             server
                 .mock("POST", "/v1/api/rss/controlrss")
-                .match_body(format!(
-                    r#"{{"rss_feed_id":77,"operation":"{operation}"}}"#
-                ))
+                .match_body(format!(r#"{{"rss_feed_id":77,"operation":"{operation}"}}"#))
                 .with_status(200)
                 .with_header("content-type", "application/json")
                 .with_body(r#"{"success":true,"detail":"RSS operation successful","data":null}"#)
