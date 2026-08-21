@@ -121,14 +121,22 @@ impl fmt::Debug for RssFeed {
     }
 }
 
-/// An item downloaded or discovered from an RSS feed.
+/// An item scraped from an RSS feed (`GET /v1/api/rss/getfeeditems`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RssFeedItem {
     pub id: Option<u64>,
-    pub title: Option<String>,
+    pub created_at: Option<String>,
+    pub rss_name: Option<String>,
+    pub rss_url: Option<String>,
+    pub ignored: Option<bool>,
+    pub downloaded: Option<bool>,
     pub link: Option<String>,
-    pub pub_date: Option<String>,
-    pub description: Option<String>,
+    pub name: Option<String>,
+    pub status: Option<String>,
+    pub status_message: Option<String>,
+    pub seed_torrents: Option<i64>,
+    #[serde(rename = "type", default)]
+    pub item_type: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -137,9 +145,17 @@ impl fmt::Debug for RssFeedItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RssFeedItem")
             .field("id", &self.id)
-            .field("title", &self.title)
+            .field("created_at", &self.created_at)
+            .field("rss_name", &self.rss_name)
+            .field("rss_url", &self.rss_url.as_ref().map(|_| "[REDACTED]"))
+            .field("ignored", &self.ignored)
+            .field("downloaded", &self.downloaded)
             .field("link", &self.link.as_ref().map(|_| "[REDACTED]"))
-            .field("pub_date", &self.pub_date)
+            .field("name", &self.name)
+            .field("status", &self.status)
+            .field("status_message", &self.status_message)
+            .field("seed_torrents", &self.seed_torrents)
+            .field("item_type", &self.item_type)
             .finish_non_exhaustive()
     }
 }
