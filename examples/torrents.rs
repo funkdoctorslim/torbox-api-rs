@@ -1,7 +1,7 @@
 use std::env;
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::torrents::{
-    CreateTorrentRequest, ListTorrentsOptions, RequestDownloadOptions, TorrentAction,
+    CreateTorrentRequest, ListTorrentsOptions, RequestDownloadOptions, SeedPolicy, TorrentAction,
     TorrentControlTarget,
 };
 
@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let magnet = "magnet:?xt=urn:btih:08ada5a7a618aab5c77d8f58b667905952a1b54a&dn=Ubuntu";
     let req = CreateTorrentRequest::magnet(magnet)
         .name("Ubuntu ISO")
-        .seed(1)
+        .seed(SeedPolicy::Auto)
         .allow_zip(true);
 
     match client.torrents().create(req).await {

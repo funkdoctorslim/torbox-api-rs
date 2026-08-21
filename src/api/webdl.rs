@@ -1,10 +1,10 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
 use crate::models::id::WebDownloadId;
 use crate::models::webdl::{
-    CreateWebDownloadRequest, CreateWebDownloadResponse, EditWebDownloadRequest,
+    CreateWebDownloadRequest, CreateWebDownloadResponse, EditWebDownloadRequest, HosterInfo,
     ListWebDownloadsOptions, RequestWebDownloadOptions, WebDownload, WebDownloadAction,
     WebDownloadControlTarget,
 };
@@ -23,10 +23,6 @@ impl<'a> WebDl<'a> {
     #[tracing::instrument(skip(self))]
     pub async fn list(&self, opts: ListWebDownloadsOptions) -> Result<Vec<WebDownload>> {
         let mut url = self.http.url("webdl/mylist")?;
-        if let Some(id) = opts.id {
-            url.query_pairs_mut()
-                .append_pair("id", &id.get().to_string());
-        }
         if let Some(bypass) = opts.bypass_cache {
             url.query_pairs_mut()
                 .append_pair("bypass_cache", &bypass.to_string());
@@ -46,9 +42,31 @@ impl<'a> WebDl<'a> {
 
     /// Retrieve a specific web download by its ID (`GET /v1/api/webdl/mylist?id=...`).
     #[tracing::instrument(skip(self))]
-    pub async fn get(&self, id: WebDownloadId) -> Result<Option<WebDownload>> {
-        let list = self.list(ListWebDownloadsOptions::new().id(id)).await?;
-        Ok(list.into_iter().find(|d| d.id == id))
+    pub async fn get(&self, id: WebDownloadId, bypass_cache: bool) -> Result<WebDownload> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany<T> {
+            One(T),
+            Many(Vec<T>),
+        }
+
+        let mut url = self.http.url("webdl/mylist")?;
+        url.query_pairs_mut()
+            .append_pair("id", &id.get().to_string())
+            .append_pair("bypass_cache", &bypass_cache.to_string());
+
+        let req = self.http.get_url(url);
+        let res: OneOrMany<WebDownload> = self.http.execute_json(req).await?;
+        match res {
+            OneOrMany::One(d) => Ok(d),
+            OneOrMany::Many(mut list) => {
+                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
+                    status: reqwest::StatusCode::OK,
+                    message: format!("Web download with ID {id} not found in response list"),
+                    body: None,
+                })
+            }
+        }
     }
 
     /// Create a new web download synchronously (`POST /v1/api/webdl/createwebdownload`).
@@ -56,52 +74,19 @@ impl<'a> WebDl<'a> {
     /// Encoded as `application/x-www-form-urlencoded` per TorBox API contract.
     #[tracing::instrument(skip(self, req))]
     pub async fn create(&self, req: CreateWebDownloadRequest) -> Result<CreateWebDownloadResponse> {
-        self.create_internal("webdl/createwebdownload", req).await
+        let form = build_webdl_form(&req);
+        let http_req = self.http.post("webdl/createwebdownload")?.form(&form);
+        self.http.execute_json(http_req).await
     }
 
     /// Create a new web download asynchronously (`POST /v1/api/webdl/asynccreatewebdownload`).
+    ///
+    /// Background processing returns immediately with success and no payload data.
     #[tracing::instrument(skip(self, req))]
-    pub async fn async_create(
-        &self,
-        req: CreateWebDownloadRequest,
-    ) -> Result<CreateWebDownloadResponse> {
-        self.create_internal("webdl/asynccreatewebdownload", req)
-            .await
-    }
-
-    async fn create_internal(
-        &self,
-        path: &str,
-        req: CreateWebDownloadRequest,
-    ) -> Result<CreateWebDownloadResponse> {
-        let mut form = vec![("link", req.link)];
-
-        let name_str;
-        if let Some(name) = req.name {
-            name_str = name;
-            form.push(("name", name_str));
-        }
-
-        let password_str;
-        if let Some(password) = req.password {
-            password_str = password;
-            form.push(("password", password_str));
-        }
-
-        let as_queued_str;
-        if let Some(as_queued) = req.as_queued {
-            as_queued_str = as_queued.to_string();
-            form.push(("as_queued", as_queued_str));
-        }
-
-        let add_only_str;
-        if let Some(add_only) = req.add_only_if_cached {
-            add_only_str = add_only.to_string();
-            form.push(("add_only_if_cached", add_only_str));
-        }
-
-        let http_req = self.http.post(path)?.form(&form);
-        self.http.execute_json(http_req).await
+    pub async fn async_create(&self, req: CreateWebDownloadRequest) -> Result<()> {
+        let form = build_webdl_form(&req);
+        let http_req = self.http.post("webdl/asynccreatewebdownload")?.form(&form);
+        self.http.execute_empty(http_req).await
     }
 
     /// Control an active web download or all web downloads (`POST /v1/api/webdl/controlwebdownload`).
@@ -201,7 +186,7 @@ impl<'a> WebDl<'a> {
 
     /// Retrieve the list of supported debrid hosters (`GET /v1/api/webdl/hosters`).
     #[tracing::instrument(skip(self))]
-    pub async fn hosters(&self) -> Result<serde_json::Value> {
+    pub async fn hosters(&self) -> Result<Vec<HosterInfo>> {
         let req = self.http.get("webdl/hosters")?;
         self.http.execute_json(req).await
     }
@@ -212,4 +197,23 @@ impl<'a> WebDl<'a> {
         let http_req = self.http.put("webdl/editwebdownload")?.json(&req);
         self.http.execute_empty(http_req).await
     }
+}
+
+fn build_webdl_form(req: &CreateWebDownloadRequest) -> Vec<(&'static str, String)> {
+    let mut form = vec![("link", req.link.clone())];
+
+    if let Some(name) = &req.name {
+        form.push(("name", name.clone()));
+    }
+    if let Some(password) = &req.password {
+        form.push(("password", password.clone()));
+    }
+    if let Some(as_queued) = req.as_queued {
+        form.push(("as_queued", as_queued.to_string()));
+    }
+    if let Some(add_only) = req.add_only_if_cached {
+        form.push(("add_only_if_cached", add_only.to_string()));
+    }
+
+    form
 }

@@ -61,7 +61,7 @@ impl FromStr for WebDownloadState {
     }
 }
 
-/// A web download item in a TorBox account.
+/// A web download item in a TorBox account (`GET /v1/api/webdl/mylist`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebDownload {
     pub id: WebDownloadId,
@@ -114,13 +114,25 @@ pub struct CreateWebDownloadResponse {
 }
 
 /// Request parameters for creating a web download.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreateWebDownloadRequest {
     pub link: String,
     pub name: Option<String>,
     pub password: Option<String>,
     pub as_queued: Option<bool>,
     pub add_only_if_cached: Option<bool>,
+}
+
+impl fmt::Debug for CreateWebDownloadRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateWebDownloadRequest")
+            .field("link", &self.link)
+            .field("name", &self.name)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("as_queued", &self.as_queued)
+            .field("add_only_if_cached", &self.add_only_if_cached)
+            .finish()
+    }
 }
 
 impl CreateWebDownloadRequest {
@@ -177,7 +189,6 @@ pub enum WebDownloadControlTarget {
 /// Options for listing web downloads.
 #[derive(Debug, Clone, Default)]
 pub struct ListWebDownloadsOptions {
-    pub id: Option<WebDownloadId>,
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
@@ -186,11 +197,6 @@ pub struct ListWebDownloadsOptions {
 impl ListWebDownloadsOptions {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn id(mut self, id: impl Into<WebDownloadId>) -> Self {
-        self.id = Some(id.into());
-        self
     }
 
     pub fn bypass_cache(mut self, bypass: bool) -> Self {
@@ -296,15 +302,18 @@ impl EditWebDownloadRequest {
     }
 }
 
-/// Information about a supported hoster.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Information about a supported debrid hoster (`GET /v1/api/webdl/hosters`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HosterInfo {
+    pub id: Option<u64>,
     pub name: Option<String>,
-    pub domain: Option<String>,
+    pub domains: Option<Vec<String>>,
     pub url: Option<String>,
-    pub status: Option<String>,
+    pub icon: Option<String>,
     #[serde(default)]
-    pub regex: Option<String>,
+    pub status: Option<bool>,
+    #[serde(rename = "type")]
+    pub item_type: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }

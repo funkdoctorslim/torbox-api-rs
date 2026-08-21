@@ -1,5 +1,5 @@
 use reqwest::multipart;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
@@ -19,14 +19,10 @@ impl<'a> Torrents<'a> {
         Self { http }
     }
 
-    /// Retrieve a list of torrents in the account (`GET /v1/api/torrents/mylist`).
+    /// Retrieve a list of active and completed torrents in the account (`GET /v1/api/torrents/mylist`).
     #[tracing::instrument(skip(self))]
     pub async fn list(&self, opts: ListTorrentsOptions) -> Result<Vec<Torrent>> {
         let mut url = self.http.url("torrents/mylist")?;
-        if let Some(id) = opts.id {
-            url.query_pairs_mut()
-                .append_pair("id", &id.get().to_string());
-        }
         if let Some(bypass) = opts.bypass_cache {
             url.query_pairs_mut()
                 .append_pair("bypass_cache", &bypass.to_string());
@@ -46,59 +42,52 @@ impl<'a> Torrents<'a> {
 
     /// Retrieve a specific torrent by its ID (`GET /v1/api/torrents/mylist?id=...`).
     #[tracing::instrument(skip(self))]
-    pub async fn get(&self, id: TorrentId) -> Result<Option<Torrent>> {
-        let list = self.list(ListTorrentsOptions::new().id(id)).await?;
-        Ok(list.into_iter().find(|t| t.id == id))
+    pub async fn get(&self, id: TorrentId, bypass_cache: bool) -> Result<Torrent> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany<T> {
+            One(T),
+            Many(Vec<T>),
+        }
+
+        let mut url = self.http.url("torrents/mylist")?;
+        url.query_pairs_mut()
+            .append_pair("id", &id.get().to_string())
+            .append_pair("bypass_cache", &bypass_cache.to_string());
+
+        let req = self.http.get_url(url);
+        let res: OneOrMany<Torrent> = self.http.execute_json(req).await?;
+        match res {
+            OneOrMany::One(t) => Ok(t),
+            OneOrMany::Many(mut list) => {
+                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
+                    status: reqwest::StatusCode::OK,
+                    message: format!("Torrent with ID {id} not found in response list"),
+                    body: None,
+                })
+            }
+        }
     }
 
-    /// Create a new torrent synchronously (`POST /v1/api/torrents/createtorrent`).
+    /// Create a new torrent download synchronously (`POST /v1/api/torrents/createtorrent`).
     #[tracing::instrument(skip(self, req))]
     pub async fn create(&self, req: CreateTorrentRequest) -> Result<CreateTorrentResponse> {
-        self.create_internal("torrents/createtorrent", req).await
-    }
-
-    /// Create a new torrent asynchronously in the background (`POST /v1/api/torrents/asynccreatetorrent`).
-    #[tracing::instrument(skip(self, req))]
-    pub async fn async_create(&self, req: CreateTorrentRequest) -> Result<CreateTorrentResponse> {
-        self.create_internal("torrents/asynccreatetorrent", req)
-            .await
-    }
-
-    async fn create_internal(
-        &self,
-        path: &str,
-        req: CreateTorrentRequest,
-    ) -> Result<CreateTorrentResponse> {
-        let mut form = multipart::Form::new();
-
-        match req.source {
-            TorrentSource::Magnet(magnet) => {
-                form = form.text("magnet", magnet);
-            }
-            TorrentSource::File { name, bytes } => {
-                let part = multipart::Part::bytes(bytes).file_name(name);
-                form = form.part("file", part);
-            }
-        }
-
-        if let Some(seed) = req.seed {
-            form = form.text("seed", seed.to_string());
-        }
-        if let Some(allow_zip) = req.allow_zip {
-            form = form.text("allow_zip", allow_zip.to_string());
-        }
-        if let Some(name) = req.name {
-            form = form.text("name", name);
-        }
-        if let Some(as_queued) = req.as_queued {
-            form = form.text("as_queued", as_queued.to_string());
-        }
-        if let Some(add_only_if_cached) = req.add_only_if_cached {
-            form = form.text("add_only_if_cached", add_only_if_cached.to_string());
-        }
-
-        let http_req = self.http.post(path)?.multipart(form);
+        let form = build_torrent_form(req);
+        let http_req = self.http.post("torrents/createtorrent")?.multipart(form);
         self.http.execute_json(http_req).await
+    }
+
+    /// Create a new torrent download asynchronously (`POST /v1/api/torrents/asynccreatetorrent`).
+    ///
+    /// Background processing returns immediately with success and no payload data.
+    #[tracing::instrument(skip(self, req))]
+    pub async fn async_create(&self, req: CreateTorrentRequest) -> Result<()> {
+        let form = build_torrent_form(req);
+        let http_req = self
+            .http
+            .post("torrents/asynccreatetorrent")?
+            .multipart(form);
+        self.http.execute_empty(http_req).await
     }
 
     /// Control an active torrent or all torrents (`POST /v1/api/torrents/controltorrent`).
@@ -129,7 +118,7 @@ impl<'a> Torrents<'a> {
         self.http.execute_empty(req).await
     }
 
-    /// Request a download link for a torrent or a specific file within it (`GET /v1/api/torrents/requestdl`).
+    /// Request a download link for a torrent or file (`GET /v1/api/torrents/requestdl`).
     #[tracing::instrument(skip(self))]
     pub async fn request_download(
         &self,
@@ -192,21 +181,33 @@ impl<'a> Torrents<'a> {
         self.http.execute_json(req).await
     }
 
-    /// Export torrent metadata as a `.torrent` file or magnet link (`GET /v1/api/torrents/exportdata`).
+    /// Export torrent data as a Magnet link URI (`GET /v1/api/torrents/exportdata?type=magnet`).
     #[tracing::instrument(skip(self))]
-    pub async fn export_data(&self, torrent_id: TorrentId, export_type: &str) -> Result<String> {
+    pub async fn export_magnet(&self, torrent_id: TorrentId) -> Result<String> {
         let mut url = self.http.url("torrents/exportdata")?;
         url.query_pairs_mut()
             .append_pair("torrent_id", &torrent_id.get().to_string())
-            .append_pair("type", export_type);
+            .append_pair("type", "magnet");
 
         let req = self.http.get_url(url);
-        self.http.execute_text(req).await
+        self.http.execute_json(req).await
     }
 
-    /// Convert a magnet URI to `.torrent` file data (`POST /v1/api/torrents/magnettofile`).
+    /// Export torrent data as raw `.torrent` file bytes (`GET /v1/api/torrents/exportdata?type=file`).
+    #[tracing::instrument(skip(self))]
+    pub async fn export_torrent_file(&self, torrent_id: TorrentId) -> Result<Vec<u8>> {
+        let mut url = self.http.url("torrents/exportdata")?;
+        url.query_pairs_mut()
+            .append_pair("torrent_id", &torrent_id.get().to_string())
+            .append_pair("type", "file");
+
+        let req = self.http.get_url(url);
+        self.http.execute_bytes(req).await
+    }
+
+    /// Convert a magnet URI to raw `.torrent` file bytes (`POST /v1/api/torrents/magnettofile`).
     #[tracing::instrument(skip(self, magnet))]
-    pub async fn magnet_to_file(&self, magnet: &str) -> Result<String> {
+    pub async fn magnet_to_file(&self, magnet: &str) -> Result<Vec<u8>> {
         #[derive(Serialize)]
         struct MagnetReq<'a> {
             magnet: &'a str,
@@ -216,7 +217,7 @@ impl<'a> Torrents<'a> {
             .http
             .post("torrents/magnettofile")?
             .json(&MagnetReq { magnet });
-        self.http.execute_text(req).await
+        self.http.execute_bytes(req).await
     }
 
     /// Edit metadata and tags for an existing cached torrent (`PUT /v1/api/torrents/edittorrent`).
@@ -249,4 +250,36 @@ impl<'a> Torrents<'a> {
         let req = self.http.get_url(url);
         self.http.execute_json(req).await
     }
+}
+
+fn build_torrent_form(req: CreateTorrentRequest) -> multipart::Form {
+    let mut form = multipart::Form::new();
+
+    match req.source {
+        TorrentSource::Magnet(magnet) => {
+            form = form.text("magnet", magnet);
+        }
+        TorrentSource::File { name, bytes } => {
+            let part = multipart::Part::bytes(bytes).file_name(name);
+            form = form.part("file", part);
+        }
+    }
+
+    if let Some(seed) = req.seed {
+        form = form.text("seed", seed.as_i64().to_string());
+    }
+    if let Some(allow_zip) = req.allow_zip {
+        form = form.text("allow_zip", allow_zip.to_string());
+    }
+    if let Some(name) = req.name {
+        form = form.text("name", name);
+    }
+    if let Some(as_queued) = req.as_queued {
+        form = form.text("as_queued", as_queued.to_string());
+    }
+    if let Some(add_only) = req.add_only_if_cached {
+        form = form.text("add_only_if_cached", add_only.to_string());
+    }
+
+    form
 }

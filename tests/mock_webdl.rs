@@ -1,7 +1,10 @@
 use mockito::Server;
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::{FileId, WebDownloadId};
-use torbox_api_rs::models::webdl::{CreateWebDownloadRequest, RequestWebDownloadOptions};
+use torbox_api_rs::models::webdl::{
+    CreateWebDownloadRequest, ListWebDownloadsOptions, RequestWebDownloadOptions,
+    WebDownloadAction, WebDownloadControlTarget,
+};
 
 #[tokio::test]
 async fn test_webdl_create_form_urlencoded() {
@@ -33,6 +36,114 @@ async fn test_webdl_create_form_urlencoded() {
 
     let res = client.webdl().create(req).await.unwrap();
     assert_eq!(res.webdownload_id, Some(WebDownloadId(88)));
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_webdl_async_create() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("POST", "/v1/api/webdl/asynccreatewebdownload")
+        .match_header("content-type", "application/x-www-form-urlencoded")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Web download queued.","data":null}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let req = CreateWebDownloadRequest::new("https://example.com/file.zip");
+    let res = client.webdl().async_create(req).await;
+    assert!(res.is_ok());
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_webdl_list_and_get() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_list = server
+        .mock("GET", "/v1/api/webdl/mylist?bypass_cache=true&offset=0&limit=25")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"List web downloads","data":[{"id":88,"name":"file.zip","size":5000,"download_state":"completed","active":true,"files":[]}]}"#)
+        .create_async()
+        .await;
+
+    let mock_get = server
+        .mock("GET", "/v1/api/webdl/mylist?id=88&bypass_cache=false")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Found web download","data":{"id":88,"name":"file.zip","size":5000,"download_state":"completed","active":true,"files":[]}}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let list = client
+        .webdl()
+        .list(
+            ListWebDownloadsOptions::new()
+                .bypass_cache(true)
+                .offset(0)
+                .limit(25),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, WebDownloadId(88));
+
+    let item = client.webdl().get(WebDownloadId(88), false).await.unwrap();
+    assert_eq!(item.id, WebDownloadId(88));
+    assert_eq!(item.name, "file.zip");
+
+    mock_list.assert_async().await;
+    mock_get.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_webdl_control() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("POST", "/v1/api/webdl/controlwebdownload")
+        .match_body(r#"{"webdl_id":88,"operation":"delete"}"#)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Deleted download"}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    client
+        .webdl()
+        .control(
+            WebDownloadControlTarget::Id(WebDownloadId(88)),
+            WebDownloadAction::Delete,
+        )
+        .await
+        .unwrap();
     mock.assert_async().await;
 }
 
@@ -83,7 +194,7 @@ async fn test_webdl_hosters() {
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
-            r#"{"success":true,"detail":"Hosters list","data":[{"name":"Rapidgator","status":"online"}]}"#,
+            r#"{"success":true,"detail":"Hosters list","data":[{"id":1,"name":"Rapidgator","domains":["rapidgator.net"],"status":true,"type":"hoster"}]}"#,
         )
         .create_async()
         .await;
@@ -96,6 +207,8 @@ async fn test_webdl_hosters() {
         .unwrap();
 
     let hosters = client.webdl().hosters().await.unwrap();
-    assert!(!hosters.as_array().unwrap().is_empty());
+    assert_eq!(hosters.len(), 1);
+    assert_eq!(hosters[0].name.as_deref(), Some("Rapidgator"));
+    assert_eq!(hosters[0].status, Some(true));
     mock.assert_async().await;
 }

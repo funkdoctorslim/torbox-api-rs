@@ -5,7 +5,7 @@ edition = "2024"
 description = "A reliable, idiomatic async Rust client library for the TorBox API"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/torbox/torbox-api-rs"
+repository = "https://github.com/funkdoctorslim/torbox-api-rs"
 
 [dependencies]
 reqwest = { version = "0.13.4", features = ["json", "rustls", "multipart", "form"] }

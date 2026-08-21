@@ -17,14 +17,14 @@ impl<'a> Integrations<'a> {
         Self { http }
     }
 
-    /// Retrieve all asynchronous integration jobs (`GET /v1/api/integration/jobs`).
+    /// Retrieve all active and completed cloud integration jobs (`GET /v1/api/integration/jobs`).
     #[tracing::instrument(skip(self))]
     pub async fn list_jobs(&self) -> Result<Vec<IntegrationJob>> {
         let req = self.http.get("integration/jobs")?;
         self.http.execute_json(req).await
     }
 
-    /// Retrieve the status of a specific integration job by its ID (`GET /v1/api/integration/job/{job_id}`).
+    /// Retrieve details of a specific integration job (`GET /v1/api/integration/job/{job_id}`).
     #[tracing::instrument(skip(self))]
     pub async fn get_job(&self, job_id: JobId) -> Result<IntegrationJob> {
         let path = format!("integration/job/{}", job_id.get());
@@ -32,8 +32,8 @@ impl<'a> Integrations<'a> {
         self.http.execute_json(req).await
     }
 
-    /// Retrieve all integration jobs associated with a specific hash (`GET /v1/api/integration/jobs/{hash}`).
-    #[tracing::instrument(skip(self, hash))]
+    /// Retrieve integration jobs associated with a content hash (`GET /v1/api/integration/jobs/{hash}`).
+    #[tracing::instrument(skip(self))]
     pub async fn get_jobs_by_hash(&self, hash: &str) -> Result<Vec<IntegrationJob>> {
         let path = format!("integration/jobs/{hash}");
         let req = self.http.get(&path)?;
@@ -49,7 +49,7 @@ impl<'a> Integrations<'a> {
     }
 
     /// Export a download to 1Fichier (`POST /v1/api/integration/1fichier`).
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, req))]
     pub async fn export_1fichier(&self, req: ExportTo1FichierRequest) -> Result<serde_json::Value> {
         let http_req = self.http.post("integration/1fichier")?.json(&req);
         self.http.execute_json(http_req).await
@@ -63,7 +63,7 @@ impl<'a> Integrations<'a> {
     }
 
     /// Export a download to Gofile (`POST /v1/api/integration/gofile`).
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, req))]
     pub async fn export_gofile(&self, req: ExportToGofileRequest) -> Result<serde_json::Value> {
         let http_req = self.http.post("integration/gofile")?.json(&req);
         self.http.execute_json(http_req).await
@@ -79,7 +79,7 @@ impl<'a> Integrations<'a> {
         self.http.execute_json(http_req).await
     }
 
-    /// Export a download to OneDrive (`POST /v1/api/integration/onedrive`).
+    /// Export a download to Microsoft OneDrive (`POST /v1/api/integration/onedrive`).
     #[tracing::instrument(skip(self, req))]
     pub async fn export_onedrive(&self, req: ExportToOneDriveRequest) -> Result<serde_json::Value> {
         let http_req = self.http.post("integration/onedrive")?.json(&req);
@@ -87,7 +87,7 @@ impl<'a> Integrations<'a> {
     }
 
     /// Export a download to Pixeldrain (`POST /v1/api/integration/pixeldrain`).
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, req))]
     pub async fn export_pixeldrain(
         &self,
         req: ExportToPixeldrainRequest,
@@ -96,14 +96,14 @@ impl<'a> Integrations<'a> {
         self.http.execute_json(http_req).await
     }
 
-    /// Retrieve connected OAuth integrations for the account (`GET /v1/api/integration/oauth/me`).
+    /// Retrieve the authenticated OAuth identity info (`GET /v1/api/integration/oauth/me`).
     #[tracing::instrument(skip(self))]
     pub async fn oauth_me(&self) -> Result<serde_json::Value> {
         let req = self.http.get("integration/oauth/me")?;
         self.http.execute_json(req).await
     }
 
-    /// Register OAuth tokens for a provider (`POST /v1/api/integration/oauth/{provider}/register`).
+    /// Register OAuth credentials for a cloud provider (`POST /v1/api/integration/oauth/{provider}/register`).
     #[tracing::instrument(skip(self, req))]
     pub async fn oauth_register(&self, provider: &str, req: OAuthRegisterRequest) -> Result<()> {
         let path = format!("integration/oauth/{provider}/register");
@@ -111,15 +111,15 @@ impl<'a> Integrations<'a> {
         self.http.execute_empty(http_req).await
     }
 
-    /// Unregister an OAuth provider integration (`DELETE /v1/api/integration/oauth/{provider}/unregister`).
+    /// Unregister / disconnect a cloud OAuth provider (`DELETE /v1/api/integration/oauth/{provider}/unregister`).
     #[tracing::instrument(skip(self))]
     pub async fn oauth_unregister(&self, provider: &str) -> Result<()> {
         let path = format!("integration/oauth/{provider}/unregister");
-        let req = self.http.delete(&path)?;
-        self.http.execute_empty(req).await
+        let http_req = self.http.delete(&path)?;
+        self.http.execute_empty(http_req).await
     }
 
-    /// Synchronize Discord Linked Roles (`POST /v1/api/integration/oauth/discord/linked_roles`).
+    /// Synchronize Discord Linked Roles status (`POST /v1/api/integration/oauth/discord/linked_roles`).
     #[tracing::instrument(skip(self, req))]
     pub async fn discord_linked_roles(&self, req: DiscordLinkedRolesRequest) -> Result<()> {
         let http_req = self

@@ -46,15 +46,15 @@ fn test_strongly_typed_ids() {
 #[test]
 fn test_models_json_roundtrip() {
     let settings = UserSettings {
-        auto_delete: Some(true),
-        rss_notification: Some(false),
+        email_notifications: Some(true),
+        rss_notifications: Some(false),
         discord_notifications: Some(true),
         ..Default::default()
     };
     let json_str = serde_json::to_string(&settings).expect("serialize settings");
     let deserialized: UserSettings = serde_json::from_str(&json_str).expect("deserialize settings");
-    assert_eq!(deserialized.auto_delete, Some(true));
-    assert_eq!(deserialized.rss_notification, Some(false));
+    assert_eq!(deserialized.email_notifications, Some(true));
+    assert_eq!(deserialized.rss_notifications, Some(false));
 }
 
 #[tokio::test]
@@ -86,10 +86,7 @@ async fn test_live_general_and_user_endpoints() {
         .stats(UserStatsOptions::new().general(true))
         .await
         .expect("Failed to fetch user stats");
-    println!(
-        "Live User Stats: total_downloaded={:?}",
-        user_stats.total_bytes_downloaded
-    );
+    println!("Live User Stats: general={:?}", user_stats.general);
 
     let torrents = client
         .torrents()

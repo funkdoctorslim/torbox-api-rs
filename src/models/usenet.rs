@@ -69,7 +69,7 @@ impl FromStr for UsenetDownloadState {
     }
 }
 
-/// A Usenet download item in a TorBox account.
+/// A Usenet download item in a TorBox account (`GET /v1/api/usenet/mylist`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsenetDownload {
     pub id: UsenetId,
@@ -142,7 +142,7 @@ impl fmt::Debug for UsenetSource {
 }
 
 /// Request parameters for creating a Usenet download.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreateUsenetRequest {
     pub source: UsenetSource,
     pub name: Option<String>,
@@ -150,6 +150,19 @@ pub struct CreateUsenetRequest {
     pub post_processing: Option<i64>,
     pub as_queued: Option<bool>,
     pub add_only_if_cached: Option<bool>,
+}
+
+impl fmt::Debug for CreateUsenetRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateUsenetRequest")
+            .field("source", &self.source)
+            .field("name", &self.name)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("post_processing", &self.post_processing)
+            .field("as_queued", &self.as_queued)
+            .field("add_only_if_cached", &self.add_only_if_cached)
+            .finish()
+    }
 }
 
 impl CreateUsenetRequest {
@@ -226,7 +239,6 @@ pub enum UsenetControlTarget {
 /// Options for listing Usenet downloads.
 #[derive(Debug, Clone, Default)]
 pub struct ListUsenetOptions {
-    pub id: Option<UsenetId>,
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
@@ -235,11 +247,6 @@ pub struct ListUsenetOptions {
 impl ListUsenetOptions {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn id(mut self, id: impl Into<UsenetId>) -> Self {
-        self.id = Some(id.into());
-        self
     }
 
     pub fn bypass_cache(mut self, bypass: bool) -> Self {
@@ -345,7 +352,7 @@ impl EditUsenetRequest {
     }
 }
 
-/// Usenet Provider / News Server Connection Information.
+/// Usenet Provider / News Server Connection Information (`GET /v1/api/usenet/provider/connection`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetConnectionInfo {
     pub host: Option<String>,
@@ -356,7 +363,7 @@ pub struct UsenetConnectionInfo {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Usenet Provider / News Server Account Details.
+/// Usenet Provider / News Server Account Details (`GET /v1/api/usenet/provider/account`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetAccountInfo {
     pub host: Option<String>,
@@ -370,8 +377,8 @@ pub struct UsenetAccountInfo {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Usenet Provider / Reset Password Response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Usenet Provider / Reset Password Response (`POST /v1/api/usenet/provider/account/resetpw`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsenetResetPasswordResponse {
     pub host: Option<String>,
     pub port: Option<u16>,
@@ -381,4 +388,17 @@ pub struct UsenetResetPasswordResponse {
     pub password: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl fmt::Debug for UsenetResetPasswordResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UsenetResetPasswordResponse")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("ssl", &self.ssl)
+            .field("connections", &self.connections)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }

@@ -3,7 +3,7 @@ use std::fmt;
 
 /// An API key used for authenticating with the TorBox API.
 ///
-/// Implements a custom [`fmt::Debug`] that redacts the secret value
+/// Implements a custom [`fmt::Debug`] and [`fmt::Display`] that redacts the secret value
 /// to prevent credentials from leaking into logs or traces.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -62,7 +62,7 @@ impl AsRef<str> for ApiKey {
 /// A session token from the TorBox website, used for high-privilege operations
 /// such as token refreshing or account deletion.
 ///
-/// Implements a custom [`fmt::Debug`] that redacts the secret value.
+/// Implements a custom [`fmt::Debug`] and [`fmt::Display`] that redacts the secret value.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionToken(String);
@@ -112,6 +112,63 @@ impl std::ops::Deref for SessionToken {
 }
 
 impl AsRef<str> for SessionToken {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// An OAuth token or provider secret token.
+///
+/// Implements a custom [`fmt::Debug`] and [`fmt::Display`] that redacts the secret value.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OAuthToken(String);
+
+impl OAuthToken {
+    /// Creates a new `OAuthToken` from any string type.
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+
+    /// Exposes the underlying secret OAuth token as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for OAuthToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OAuthToken([REDACTED])")
+    }
+}
+
+impl fmt::Display for OAuthToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OAuthToken([REDACTED])")
+    }
+}
+
+impl From<String> for OAuthToken {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl From<&str> for OAuthToken {
+    fn from(s: &str) -> Self {
+        Self(s.to_string())
+    }
+}
+
+impl std::ops::Deref for OAuthToken {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<str> for OAuthToken {
     fn as_ref(&self) -> &str {
         &self.0
     }

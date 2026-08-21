@@ -1,8 +1,13 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// Global platform statistics.
+/// Global platform statistics (`GET /v1/api/stats`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default)]
+    pub total_users: Option<u64>,
+    #[serde(default)]
+    pub total_servers: Option<u64>,
     #[serde(default)]
     pub active_torrents: Option<u64>,
     #[serde(default)]
@@ -10,16 +15,14 @@ pub struct Stats {
     #[serde(default)]
     pub active_usenetdownloads: Option<u64>,
     #[serde(default)]
-    pub total_users: Option<u64>,
-    #[serde(default)]
     pub total_downloaded: Option<u64>,
     #[serde(default)]
     pub total_uploaded: Option<u64>,
     #[serde(flatten)]
-    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// 30-day platform statistics summary.
+/// 30-day platform statistics summary (`GET /v1/api/stats/30days`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThirtyDayStats {
     #[serde(default)]
@@ -29,29 +32,41 @@ pub struct ThirtyDayStats {
     #[serde(default)]
     pub total_torrents: Option<u64>,
     #[serde(flatten)]
-    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Changelog entry.
+/// Changelog entry from JSON changelog feed (`GET /v1/api/changelogs/json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangelogEntry {
-    pub version: Option<String>,
-    pub date: Option<String>,
-    pub title: Option<String>,
-    pub description: Option<String>,
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub html: Option<String>,
+    pub markdown: Option<String>,
+    pub link: Option<String>,
+    pub created_at: Option<String>,
     #[serde(flatten)]
-    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Speedtest file information.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Geographical coordinates for speed test servers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedtestCoordinates {
+    pub lat: Option<f64>,
+    pub lng: Option<f64>,
+}
+
+/// Speedtest file information (`GET /v1/api/speedtest`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpeedtestFile {
-    pub name: Option<String>,
-    pub url: Option<String>,
-    pub size: Option<u64>,
     pub region: Option<String>,
+    pub name: Option<String>,
+    pub domain: Option<String>,
+    pub path: Option<String>,
+    pub url: Option<String>,
+    pub closest: Option<bool>,
+    pub coordinates: Option<SpeedtestCoordinates>,
     #[serde(flatten)]
-    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Options for querying speedtest endpoints.

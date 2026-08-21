@@ -5,6 +5,42 @@ use std::str::FromStr;
 
 use crate::models::id::{FileId, QueuedId, TorrentId};
 
+/// Seeding policy options for created torrents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SeedPolicy {
+    /// Standard / auto seeding policy (1).
+    Auto,
+    /// Do not seed (2).
+    DoNotSeed,
+    /// Seed indefinitely (3).
+    SeedIndefinitely,
+    /// Custom seeding integer value.
+    Custom(i64),
+}
+
+impl SeedPolicy {
+    pub const fn as_i64(self) -> i64 {
+        match self {
+            Self::Auto => 1,
+            Self::DoNotSeed => 2,
+            Self::SeedIndefinitely => 3,
+            Self::Custom(v) => v,
+        }
+    }
+}
+
+impl From<i64> for SeedPolicy {
+    fn from(v: i64) -> Self {
+        match v {
+            1 => Self::Auto,
+            2 => Self::DoNotSeed,
+            3 => Self::SeedIndefinitely,
+            other => Self::Custom(other),
+        }
+    }
+}
+
 /// Represents the download/seeding state of a torrent.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub enum DownloadState {
@@ -92,7 +128,7 @@ pub struct TorrentFile {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// Represents a torrent in a TorBox account.
+/// Represents a torrent in a TorBox account (`GET /v1/api/torrents/mylist`).
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct Torrent {
     pub id: TorrentId,
@@ -146,7 +182,7 @@ pub struct Torrent {
     pub cached: bool,
     pub owner: Option<String>,
     #[serde(default)]
-    pub seed_torrent: bool,
+    pub seed_torrent: Option<i64>,
     #[serde(default)]
     pub allow_zipped: bool,
     #[serde(default)]
@@ -163,7 +199,7 @@ pub struct Torrent {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// The response payload when a torrent is created.
+/// The response payload when a torrent is created synchronously.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct CreateTorrentResponse {
     #[serde(alias = "id")]
@@ -207,7 +243,7 @@ impl fmt::Debug for TorrentSource {
 #[derive(Debug, Clone)]
 pub struct CreateTorrentRequest {
     pub source: TorrentSource,
-    pub seed: Option<i64>,
+    pub seed: Option<SeedPolicy>,
     pub allow_zip: Option<bool>,
     pub name: Option<String>,
     pub as_queued: Option<bool>,
@@ -242,9 +278,9 @@ impl CreateTorrentRequest {
         }
     }
 
-    /// Set seeding policy or duration.
-    pub fn seed(mut self, seed: i64) -> Self {
-        self.seed = Some(seed);
+    /// Set seeding policy.
+    pub fn seed(mut self, seed: impl Into<SeedPolicy>) -> Self {
+        self.seed = Some(seed.into());
         self
     }
 
@@ -281,6 +317,7 @@ pub enum TorrentAction {
     Resume,
     Delete,
     Reannounce,
+    #[serde(rename = "stop_seeding")]
     StopSeeding,
 }
 
@@ -335,7 +372,6 @@ impl<'a> RequestDownloadOptions<'a> {
 /// Options for listing torrents.
 #[derive(Debug, Clone, Default)]
 pub struct ListTorrentsOptions {
-    pub id: Option<TorrentId>,
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
@@ -344,11 +380,6 @@ pub struct ListTorrentsOptions {
 impl ListTorrentsOptions {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn id(mut self, id: impl Into<TorrentId>) -> Self {
-        self.id = Some(id.into());
-        self
     }
 
     pub fn bypass_cache(mut self, bypass: bool) -> Self {

@@ -15,10 +15,16 @@ pub(crate) struct HttpClient {
     pub(crate) client: ReqwestClient,
     pub(crate) base_url: Arc<Url>,
     pub(crate) api_key: Option<ApiKey>,
+    pub(crate) auth_header: Option<header::HeaderValue>,
 }
 
 impl HttpClient {
-    pub(crate) fn new(client: ReqwestClient, base_url: Url, api_key: Option<ApiKey>) -> Self {
+    pub(crate) fn new(
+        client: ReqwestClient,
+        base_url: Url,
+        api_key: Option<ApiKey>,
+        auth_header: Option<header::HeaderValue>,
+    ) -> Self {
         let mut normalized_base = base_url;
         if !normalized_base.path().ends_with('/') {
             let mut new_path = normalized_base.path().to_string();
@@ -30,11 +36,17 @@ impl HttpClient {
             client,
             base_url: Arc::new(normalized_base),
             api_key,
+            auth_header,
         }
     }
 
     /// Resolves a path relative to the base URL.
+    ///
+    /// If `path == "/"`, resolves against the domain root (`https://api.torbox.app/`).
     pub(crate) fn url(&self, path: &str) -> Result<Url> {
+        if path == "/" {
+            return self.base_url.join("/").map_err(TorBoxError::from);
+        }
         let clean_path = path.trim_start_matches('/');
         self.base_url.join(clean_path).map_err(TorBoxError::from)
     }
@@ -47,11 +59,8 @@ impl HttpClient {
     /// Prepares a request builder with default headers and authorization.
     pub(crate) fn prepare(&self, mut builder: RequestBuilder) -> RequestBuilder {
         builder = builder.header(header::ACCEPT, "application/json");
-        if let Some(key) = &self.api_key {
-            let mut auth_val = header::HeaderValue::from_str(&format!("Bearer {}", key.as_str()))
-                .expect("ApiKey contains valid header characters");
-            auth_val.set_sensitive(true);
-            builder = builder.header(header::AUTHORIZATION, auth_val);
+        if let Some(auth_val) = &self.auth_header {
+            builder = builder.header(header::AUTHORIZATION, auth_val.clone());
         }
         builder
     }
@@ -102,58 +111,66 @@ impl HttpClient {
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
-        // 1. Try parsing as standard ApiResponse<T>
-        match serde_json::from_slice::<ApiResponse<T>>(&bytes) {
-            Ok(envelope) => {
-                if envelope.success {
-                    if let Some(data) = envelope.data {
-                        Ok(data)
+        if status.is_success() {
+            // 1. Try parsing as standard ApiResponse<T>
+            match serde_json::from_slice::<ApiResponse<T>>(&bytes) {
+                Ok(envelope) => {
+                    if envelope.success {
+                        if let Some(data) = envelope.data {
+                            Ok(data)
+                        } else {
+                            Err(TorBoxError::UnexpectedResponse {
+                                status,
+                                message: "API reported success but response payload 'data' was null or missing"
+                                    .to_string(),
+                                body: format_snippet(&bytes),
+                            })
+                        }
                     } else {
-                        Err(TorBoxError::UnexpectedResponse {
+                        Err(TorBoxError::Api(TorBoxApiError {
                             status,
-                            message: "API reported success but response payload 'data' was null or missing".to_string(),
-                            body: format_snippet(&bytes),
-                        })
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }))
                     }
-                } else {
-                    Err(TorBoxError::Api(TorBoxApiError {
-                        status,
-                        error: envelope.error,
-                        detail: envelope.detail,
-                    }))
                 }
-            }
-            Err(parse_err) => {
-                // 2. Fallback: try parsing generic error envelope
-                if let Ok(envelope) =
-                    serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
-                    && !envelope.success
-                {
-                    return Err(TorBoxError::Api(TorBoxApiError {
-                        status,
-                        error: envelope.error,
-                        detail: envelope.detail,
-                    }));
-                }
+                Err(parse_err) => {
+                    // Check if the body contains a TorBox error envelope even on 2xx
+                    if let Ok(envelope) =
+                        serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                        && !envelope.success
+                    {
+                        return Err(TorBoxError::Api(TorBoxApiError {
+                            status,
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }));
+                    }
 
-                // 3. If response was non-2xx, treat as unexpected HTTP error
-                if !status.is_success() {
-                    return Err(TorBoxError::UnexpectedResponse {
-                        status,
-                        message: format!(
-                            "HTTP error {} with non-standard response body",
-                            status.as_u16()
-                        ),
+                    Err(TorBoxError::Json {
+                        source: parse_err,
                         body: format_snippet(&bytes),
-                    });
+                    })
                 }
-
-                // 4. Failed to parse expected JSON on a 2xx response
-                Err(TorBoxError::Json {
-                    source: parse_err,
-                    body: format_snippet(&bytes),
-                })
             }
+        } else {
+            // Non-2xx HTTP status: Check for standard TorBox error envelope
+            if let Ok(envelope) = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
+                return Err(TorBoxError::Api(TorBoxApiError {
+                    status,
+                    error: envelope.error,
+                    detail: envelope.detail,
+                }));
+            }
+
+            Err(TorBoxError::UnexpectedResponse {
+                status,
+                message: format!(
+                    "HTTP error {} with non-standard response body",
+                    status.as_u16()
+                ),
+                body: format_snippet(&bytes),
+            })
         }
     }
 
@@ -163,35 +180,41 @@ impl HttpClient {
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
-        match serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
-            Ok(envelope) => {
-                if envelope.success {
-                    Ok(())
-                } else {
-                    Err(TorBoxError::Api(TorBoxApiError {
-                        status,
-                        error: envelope.error,
-                        detail: envelope.detail,
-                    }))
+        if status.is_success() {
+            match serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
+                Ok(envelope) => {
+                    if envelope.success {
+                        Ok(())
+                    } else {
+                        Err(TorBoxError::Api(TorBoxApiError {
+                            status,
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }))
+                    }
                 }
+                Err(parse_err) => Err(TorBoxError::Json {
+                    source: parse_err,
+                    body: format_snippet(&bytes),
+                }),
             }
-            Err(parse_err) => {
-                if !status.is_success() {
-                    Err(TorBoxError::UnexpectedResponse {
-                        status,
-                        message: format!(
-                            "HTTP error {} with non-standard response body",
-                            status.as_u16()
-                        ),
-                        body: format_snippet(&bytes),
-                    })
-                } else {
-                    Err(TorBoxError::Json {
-                        source: parse_err,
-                        body: format_snippet(&bytes),
-                    })
-                }
+        } else {
+            if let Ok(envelope) = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
+                return Err(TorBoxError::Api(TorBoxApiError {
+                    status,
+                    error: envelope.error,
+                    detail: envelope.detail,
+                }));
             }
+
+            Err(TorBoxError::UnexpectedResponse {
+                status,
+                message: format!(
+                    "HTTP error {} with non-standard response body",
+                    status.as_u16()
+                ),
+                body: format_snippet(&bytes),
+            })
         }
     }
 
@@ -202,9 +225,7 @@ impl HttpClient {
         let text = response.text().await.map_err(TorBoxError::Transport)?;
 
         if !status.is_success() {
-            if let Ok(envelope) = serde_json::from_str::<ApiResponse<serde_json::Value>>(&text)
-                && !envelope.success
-            {
+            if let Ok(envelope) = serde_json::from_str::<ApiResponse<serde_json::Value>>(&text) {
                 return Err(TorBoxError::Api(TorBoxApiError {
                     status,
                     error: envelope.error,
@@ -222,16 +243,14 @@ impl HttpClient {
         Ok(text)
     }
 
-    /// Executes a request and returns the raw byte payload (e.g. for binary PDF download).
+    /// Executes a request and returns the raw byte payload (e.g. for binary PDF download, .torrent file).
     pub(crate) async fn execute_bytes(&self, builder: RequestBuilder) -> Result<Vec<u8>> {
         let response = builder.send().await.map_err(TorBoxError::Transport)?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
         if !status.is_success() {
-            if let Ok(envelope) = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
-                && !envelope.success
-            {
+            if let Ok(envelope) = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
                 return Err(TorBoxError::Api(TorBoxApiError {
                     status,
                     error: envelope.error,
@@ -273,53 +292,66 @@ impl HttpClient {
 
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
-        // 2. Check for ApiResponse<String> or ApiResponse<serde_json::Value>
-        match serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
-            Ok(envelope) => {
-                if envelope.success {
-                    if let Some(data) = envelope.data {
-                        if let Some(s) = data.as_str() {
-                            return Ok(s.to_string());
+        if status.is_success() {
+            // Try parsing as ApiResponse<String>
+            match serde_json::from_slice::<ApiResponse<String>>(&bytes) {
+                Ok(envelope) => {
+                    if envelope.success {
+                        if let Some(link) = envelope.data {
+                            Ok(link)
+                        } else {
+                            Err(TorBoxError::UnexpectedResponse {
+                                status,
+                                message:
+                                    "API reported success for download link, but data was null"
+                                        .to_string(),
+                                body: format_snippet(&bytes),
+                            })
                         }
-                        if let Some(obj) = data.as_object()
-                            && let Some(link) = obj
-                                .get("link")
-                                .or_else(|| obj.get("url"))
-                                .and_then(|v| v.as_str())
-                        {
-                            return Ok(link.to_string());
-                        }
-                        Ok(data.to_string())
                     } else {
-                        Err(TorBoxError::UnexpectedResponse {
+                        Err(TorBoxError::Api(TorBoxApiError {
                             status,
-                            message: "API reported success for download link, but data was null"
-                                .to_string(),
-                            body: format_snippet(&bytes),
-                        })
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }))
                     }
-                } else {
-                    Err(TorBoxError::Api(TorBoxApiError {
-                        status,
-                        error: envelope.error,
-                        detail: envelope.detail,
-                    }))
                 }
-            }
-            Err(parse_err) => {
-                if !status.is_success() {
-                    return Err(TorBoxError::UnexpectedResponse {
-                        status,
-                        message: format!("HTTP error {} requesting download link", status.as_u16()),
-                        body: format_snippet(&bytes),
-                    });
-                }
+                Err(parse_err) => {
+                    // Check if it was an error envelope
+                    if let Ok(envelope) =
+                        serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                        && !envelope.success
+                    {
+                        return Err(TorBoxError::Api(TorBoxApiError {
+                            status,
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }));
+                    }
 
-                Err(TorBoxError::Json {
-                    source: parse_err,
-                    body: format_snippet(&bytes),
-                })
+                    Err(TorBoxError::UnexpectedResponse {
+                        status,
+                        message: format!(
+                            "Failed to parse download link string from response: {parse_err}"
+                        ),
+                        body: format_snippet(&bytes),
+                    })
+                }
             }
+        } else {
+            if let Ok(envelope) = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes) {
+                return Err(TorBoxError::Api(TorBoxApiError {
+                    status,
+                    error: envelope.error,
+                    detail: envelope.detail,
+                }));
+            }
+
+            Err(TorBoxError::UnexpectedResponse {
+                status,
+                message: format!("HTTP error {} requesting download link", status.as_u16()),
+                body: format_snippet(&bytes),
+            })
         }
     }
 }

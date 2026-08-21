@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Plan: {:?}", profile.plan);
             println!("Customer: {:?}", profile.customer);
             if let Some(settings) = profile.settings {
-                println!("Auto-delete: {:?}", settings.auto_delete);
+                println!("Email Notifications: {:?}", settings.email_notifications);
             }
         }
         Err(e) => println!("Profile fetch error: {e}"),
@@ -28,11 +28,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
     {
         Ok(stats) => {
-            println!("Total downloaded: {:?}", stats.total_bytes_downloaded);
-            println!(
-                "Total downloaded month: {:?}",
-                stats.total_bytes_downloaded_month
-            );
+            if let Some(general) = stats.general {
+                println!("Total downloaded: {:?}", general.total_downloaded);
+                println!("Total uploaded: {:?}", general.total_uploaded);
+            }
         }
         Err(e) => println!("Stats fetch error: {e}"),
     }
@@ -42,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(subs) => {
             println!("Found {} subscriptions", subs.len());
             for sub in subs {
-                println!("Plan: {:?}, Active: {:?}", sub.plan, sub.active);
+                println!("Plan: {:?}, Status: {:?}", sub.plan_name, sub.status);
             }
         }
         Err(e) => println!("Subscriptions fetch error: {e}"),

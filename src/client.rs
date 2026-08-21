@@ -1,4 +1,4 @@
-use reqwest::Client as ReqwestClient;
+use reqwest::{Client as ReqwestClient, header};
 use std::fmt;
 use std::time::Duration;
 use url::Url;
@@ -9,13 +9,8 @@ use crate::api::{
     webdl::WebDl,
 };
 use crate::auth::ApiKey;
-use crate::convenience::{
-    OneShotDownload, OneShotOptions, download_torrent_one_shot, download_webdl_one_shot,
-};
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
-use crate::models::torrents::CreateTorrentRequest;
-use crate::models::webdl::CreateWebDownloadRequest;
 
 const DEFAULT_BASE_URL: &str = "https://api.torbox.app/v1/api/";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -115,30 +110,6 @@ impl TorBoxClient {
     pub fn api_key(&self) -> Option<&ApiKey> {
         self.http.api_key()
     }
-
-    /// Helper method to perform a one-shot torrent download:
-    /// adds the torrent, waits for completion, retrieves the download URL,
-    /// and deletes the item from the account.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn download_torrent_one_shot(
-        &self,
-        req: CreateTorrentRequest,
-        opts: OneShotOptions<'_>,
-    ) -> Result<OneShotDownload> {
-        download_torrent_one_shot(&self.torrents(), req, opts).await
-    }
-
-    /// Helper method to perform a one-shot web download:
-    /// adds the link, waits for completion, retrieves the download URL,
-    /// and deletes the item from the account.
-    #[tracing::instrument(skip(self, req))]
-    pub async fn download_webdl_one_shot(
-        &self,
-        req: CreateWebDownloadRequest,
-        opts: OneShotOptions<'_>,
-    ) -> Result<OneShotDownload> {
-        download_webdl_one_shot(&self.webdl(), req, opts).await
-    }
 }
 
 /// Builder for constructing a [`TorBoxClient`].
@@ -181,6 +152,17 @@ impl TorBoxClientBuilder {
             .base_url
             .unwrap_or_else(|| Url::parse(DEFAULT_BASE_URL).expect("Default base URL is valid"));
 
+        let auth_header = if let Some(key) = &self.api_key {
+            let mut val = header::HeaderValue::from_str(&format!("Bearer {}", key.as_str()))
+                .map_err(|e| {
+                    TorBoxError::Config(format!("Invalid API key characters for HTTP header: {e}"))
+                })?;
+            val.set_sensitive(true);
+            Some(val)
+        } else {
+            None
+        };
+
         let client = match self.custom_client {
             Some(c) => c,
             None => {
@@ -193,7 +175,7 @@ impl TorBoxClientBuilder {
             }
         };
 
-        let http = HttpClient::new(client, base_url, self.api_key);
+        let http = HttpClient::new(client, base_url, self.api_key, auth_header);
         Ok(TorBoxClient { http })
     }
 }

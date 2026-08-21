@@ -14,38 +14,50 @@ impl<'a> General<'a> {
         Self { http }
     }
 
-    /// Retrieve real-time server operational statistics (`GET /v1/api/general/stats`).
+    /// Retrieve real-time server operational statistics (`GET /v1/api/stats`).
     #[tracing::instrument(skip(self))]
     pub async fn stats(&self) -> Result<Stats> {
-        let req = self.http.get("general/stats")?;
+        let req = self.http.get("stats")?;
         self.http.execute_json(req).await
     }
 
-    /// Retrieve current server health status (`GET /v1/api/general/status`).
+    /// Retrieve API operational up-status from the root endpoint (`GET /`).
     #[tracing::instrument(skip(self))]
-    pub async fn status(&self) -> Result<serde_json::Value> {
-        let req = self.http.get("general/status")?;
-        self.http.execute_json(req).await
+    pub async fn status(&self) -> Result<()> {
+        let req = self.http.get("/")?;
+        self.http.execute_empty(req).await
     }
 
-    /// Retrieve 30-day historical bandwidth and traffic statistics (`GET /v1/api/general/30days`).
+    /// Retrieve 30-day historical platform statistics (`GET /v1/api/stats/30days`).
     #[tracing::instrument(skip(self))]
     pub async fn thirty_day_stats(&self) -> Result<ThirtyDayStats> {
-        let req = self.http.get("general/30days")?;
+        let req = self.http.get("stats/30days")?;
         self.http.execute_json(req).await
     }
 
-    /// Retrieve recent service changelog updates (`GET /v1/api/general/changelogs`).
+    /// Retrieve recent service changelogs as structured JSON (`GET /v1/api/changelogs/json`).
     #[tracing::instrument(skip(self))]
-    pub async fn changelogs(&self) -> Result<Vec<ChangelogEntry>> {
-        let req = self.http.get("general/changelogs")?;
+    pub async fn changelogs_json(&self) -> Result<Vec<ChangelogEntry>> {
+        let req = self.http.get("changelogs/json")?;
         self.http.execute_json(req).await
     }
 
-    /// Retrieve test files and available servers for speed testing (`GET /v1/api/general/speedtest`).
+    /// Alias for [`changelogs_json`](Self::changelogs_json).
+    pub async fn changelogs(&self) -> Result<Vec<ChangelogEntry>> {
+        self.changelogs_json().await
+    }
+
+    /// Retrieve recent service changelogs as an RSS XML feed (`GET /v1/api/changelogs/rss`).
+    #[tracing::instrument(skip(self))]
+    pub async fn changelogs_rss(&self) -> Result<String> {
+        let req = self.http.get("changelogs/rss")?;
+        self.http.execute_text(req).await
+    }
+
+    /// Retrieve test files and available regions for speed testing (`GET /v1/api/speedtest`).
     #[tracing::instrument(skip(self))]
     pub async fn speedtest(&self, opts: SpeedtestOptions<'_>) -> Result<Vec<SpeedtestFile>> {
-        let mut url = self.http.url("general/speedtest")?;
+        let mut url = self.http.url("speedtest")?;
         if let Some(user_ip) = opts.user_ip {
             url.query_pairs_mut().append_pair("user_ip", user_ip);
         }

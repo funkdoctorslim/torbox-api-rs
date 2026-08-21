@@ -1,5 +1,5 @@
 use reqwest::multipart;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
@@ -24,10 +24,6 @@ impl<'a> Usenet<'a> {
     #[tracing::instrument(skip(self))]
     pub async fn list(&self, opts: ListUsenetOptions) -> Result<Vec<UsenetDownload>> {
         let mut url = self.http.url("usenet/mylist")?;
-        if let Some(id) = opts.id {
-            url.query_pairs_mut()
-                .append_pair("id", &id.get().to_string());
-        }
         if let Some(bypass) = opts.bypass_cache {
             url.query_pairs_mut()
                 .append_pair("bypass_cache", &bypass.to_string());
@@ -47,60 +43,55 @@ impl<'a> Usenet<'a> {
 
     /// Retrieve a specific usenet download by its ID (`GET /v1/api/usenet/mylist?id=...`).
     #[tracing::instrument(skip(self))]
-    pub async fn get(&self, id: UsenetId) -> Result<Option<UsenetDownload>> {
-        let list = self.list(ListUsenetOptions::new().id(id)).await?;
-        Ok(list.into_iter().find(|u| u.id == id))
+    pub async fn get(&self, id: UsenetId, bypass_cache: bool) -> Result<UsenetDownload> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany<T> {
+            One(T),
+            Many(Vec<T>),
+        }
+
+        let mut url = self.http.url("usenet/mylist")?;
+        url.query_pairs_mut()
+            .append_pair("id", &id.get().to_string())
+            .append_pair("bypass_cache", &bypass_cache.to_string());
+
+        let req = self.http.get_url(url);
+        let res: OneOrMany<UsenetDownload> = self.http.execute_json(req).await?;
+        match res {
+            OneOrMany::One(u) => Ok(u),
+            OneOrMany::Many(mut list) => {
+                list.pop().ok_or_else(|| TorBoxError::UnexpectedResponse {
+                    status: reqwest::StatusCode::OK,
+                    message: format!("Usenet download with ID {id} not found in response list"),
+                    body: None,
+                })
+            }
+        }
     }
 
     /// Create a new usenet download synchronously (`POST /v1/api/usenet/createusenetdownload`).
     #[tracing::instrument(skip(self, req))]
     pub async fn create(&self, req: CreateUsenetRequest) -> Result<CreateUsenetResponse> {
-        self.create_internal("usenet/createusenetdownload", req)
-            .await
+        let form = build_usenet_form(req);
+        let http_req = self
+            .http
+            .post("usenet/createusenetdownload")?
+            .multipart(form);
+        self.http.execute_json(http_req).await
     }
 
     /// Create a new usenet download asynchronously (`POST /v1/api/usenet/asynccreateusenetdownload`).
+    ///
+    /// Background processing returns immediately with success and no payload data.
     #[tracing::instrument(skip(self, req))]
-    pub async fn async_create(&self, req: CreateUsenetRequest) -> Result<CreateUsenetResponse> {
-        self.create_internal("usenet/asynccreateusenetdownload", req)
-            .await
-    }
-
-    async fn create_internal(
-        &self,
-        path: &str,
-        req: CreateUsenetRequest,
-    ) -> Result<CreateUsenetResponse> {
-        let mut form = multipart::Form::new();
-
-        match req.source {
-            UsenetSource::Link(link) => {
-                form = form.text("link", link);
-            }
-            UsenetSource::File { name, bytes } => {
-                let part = multipart::Part::bytes(bytes).file_name(name);
-                form = form.part("file", part);
-            }
-        }
-
-        if let Some(name) = req.name {
-            form = form.text("name", name);
-        }
-        if let Some(password) = req.password {
-            form = form.text("password", password);
-        }
-        if let Some(post_processing) = req.post_processing {
-            form = form.text("post_processing", post_processing.to_string());
-        }
-        if let Some(as_queued) = req.as_queued {
-            form = form.text("as_queued", as_queued.to_string());
-        }
-        if let Some(add_only_if_cached) = req.add_only_if_cached {
-            form = form.text("add_only_if_cached", add_only_if_cached.to_string());
-        }
-
-        let http_req = self.http.post(path)?.multipart(form);
-        self.http.execute_json(http_req).await
+    pub async fn async_create(&self, req: CreateUsenetRequest) -> Result<()> {
+        let form = build_usenet_form(req);
+        let http_req = self
+            .http
+            .post("usenet/asynccreateusenetdownload")?
+            .multipart(form);
+        self.http.execute_empty(http_req).await
     }
 
     /// Control an active usenet download or all usenet downloads (`POST /v1/api/usenet/controlusenetdownload`).
@@ -221,4 +212,36 @@ impl<'a> Usenet<'a> {
         let req = self.http.post("usenet/provider/account/resetpw")?;
         self.http.execute_json(req).await
     }
+}
+
+fn build_usenet_form(req: CreateUsenetRequest) -> multipart::Form {
+    let mut form = multipart::Form::new();
+
+    match req.source {
+        UsenetSource::Link(link) => {
+            form = form.text("link", link);
+        }
+        UsenetSource::File { name, bytes } => {
+            let part = multipart::Part::bytes(bytes).file_name(name);
+            form = form.part("file", part);
+        }
+    }
+
+    if let Some(name) = req.name {
+        form = form.text("name", name);
+    }
+    if let Some(password) = req.password {
+        form = form.text("password", password);
+    }
+    if let Some(post_processing) = req.post_processing {
+        form = form.text("post_processing", post_processing.to_string());
+    }
+    if let Some(as_queued) = req.as_queued {
+        form = form.text("as_queued", as_queued.to_string());
+    }
+    if let Some(add_only_if_cached) = req.add_only_if_cached {
+        form = form.text("add_only_if_cached", add_only_if_cached.to_string());
+    }
+
+    form
 }

@@ -2,7 +2,7 @@ use mockito::Server;
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::{FileId, TorrentId};
 use torbox_api_rs::models::torrents::{
-    CreateTorrentRequest, ListTorrentsOptions, RequestDownloadOptions, TorrentAction,
+    CreateTorrentRequest, ListTorrentsOptions, RequestDownloadOptions, SeedPolicy, TorrentAction,
     TorrentControlTarget,
 };
 
@@ -20,7 +20,7 @@ async fn test_torrent_create_and_list() {
         .await;
 
     let mock_list = server
-        .mock("GET", "/v1/api/torrents/mylist?id=42&bypass_cache=true")
+        .mock("GET", "/v1/api/torrents/mylist?bypass_cache=true&offset=0&limit=50")
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"detail":"List","data":[{"id":42,"name":"Test Torrent","hash":"abcdef123456","size":1048576,"progress":1.0,"download_state":"completed","cached":true,"download_finished":true,"files":[{"id":1,"name":"file.mkv","size":1048576}]}]}"#)
@@ -36,7 +36,7 @@ async fn test_torrent_create_and_list() {
 
     let req = CreateTorrentRequest::magnet("magnet:?xt=urn:btih:abcdef123456")
         .name("Test Torrent")
-        .seed(1)
+        .seed(SeedPolicy::Auto)
         .allow_zip(true);
 
     let created = client.torrents().create(req).await.unwrap();
@@ -47,8 +47,9 @@ async fn test_torrent_create_and_list() {
         .torrents()
         .list(
             ListTorrentsOptions::new()
-                .id(TorrentId(42))
-                .bypass_cache(true),
+                .bypass_cache(true)
+                .offset(0)
+                .limit(50),
         )
         .await
         .unwrap();
@@ -59,6 +60,60 @@ async fn test_torrent_create_and_list() {
 
     mock_create.assert_async().await;
     mock_list.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_get() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_get = server
+        .mock("GET", "/v1/api/torrents/mylist?id=42&bypass_cache=false")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Found torrent","data":{"id":42,"name":"Single Torrent","hash":"11223344","size":2048,"progress":1.0,"download_state":"completed","cached":true,"download_finished":true,"files":[]}}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let torrent = client.torrents().get(TorrentId(42), false).await.unwrap();
+    assert_eq!(torrent.id, TorrentId(42));
+    assert_eq!(torrent.name, "Single Torrent");
+    mock_get.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_async_create() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_async = server
+        .mock("POST", "/v1/api/torrents/asynccreatetorrent")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Torrent queued for async creation","data":null}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let req =
+        CreateTorrentRequest::magnet("magnet:?xt=urn:btih:abcdef123456").name("Async Torrent");
+
+    let res = client.torrents().async_create(req).await;
+    assert!(res.is_ok());
+    mock_async.assert_async().await;
 }
 
 #[tokio::test]
@@ -123,6 +178,121 @@ async fn test_torrent_request_download_json() {
         .unwrap();
     assert_eq!(link, "https://dl.torbox.app/download/12345");
     mock_dl.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_request_download_redirect() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_dl = server
+        .mock(
+            "GET",
+            "/v1/api/torrents/requestdl?token=test_key&torrent_id=42&redirect=true",
+        )
+        .with_status(302)
+        .with_header("location", "https://cdn.torbox.app/direct/file.mkv")
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let opts = RequestDownloadOptions::new().redirect(true);
+    let link = client
+        .torrents()
+        .request_download(TorrentId(42), opts)
+        .await
+        .unwrap();
+    assert_eq!(link, "https://cdn.torbox.app/direct/file.mkv");
+    mock_dl.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_export_data() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_magnet = server
+        .mock(
+            "GET",
+            "/v1/api/torrents/exportdata?torrent_id=42&type=magnet",
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"success":true,"detail":"Exported magnet","data":"magnet:?xt=urn:btih:112233"}"#,
+        )
+        .create_async()
+        .await;
+
+    let torrent_file_bytes = b"d8:announce33:http://tracker.example.com/announcee";
+    let mock_file = server
+        .mock("GET", "/v1/api/torrents/exportdata?torrent_id=42&type=file")
+        .with_status(200)
+        .with_header("content-type", "application/x-bittorrent")
+        .with_body(torrent_file_bytes)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let magnet = client
+        .torrents()
+        .export_magnet(TorrentId(42))
+        .await
+        .unwrap();
+    assert_eq!(magnet, "magnet:?xt=urn:btih:112233");
+
+    let file = client
+        .torrents()
+        .export_torrent_file(TorrentId(42))
+        .await
+        .unwrap();
+    assert_eq!(file, torrent_file_bytes);
+
+    mock_magnet.assert_async().await;
+    mock_file.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_magnet_to_file() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let torrent_file_bytes = b"d8:announce33:http://tracker.example.com/announcee";
+    let mock = server
+        .mock("POST", "/v1/api/torrents/magnettofile")
+        .match_body(r#"{"magnet":"magnet:?xt=urn:btih:112233"}"#)
+        .with_status(200)
+        .with_header("content-type", "application/x-bittorrent")
+        .with_body(torrent_file_bytes)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let bytes = client
+        .torrents()
+        .magnet_to_file("magnet:?xt=urn:btih:112233")
+        .await
+        .unwrap();
+    assert_eq!(bytes, torrent_file_bytes);
+    mock.assert_async().await;
 }
 
 #[tokio::test]
