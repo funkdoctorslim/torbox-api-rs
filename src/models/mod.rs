@@ -8,6 +8,8 @@ pub mod rss;
 pub mod integrations;
 pub mod queued;
 pub mod stream;
+pub mod vendors;
+pub mod api_types;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,11 +24,11 @@ pub struct ApiResponse<T> {
 }
 
 impl<T> ApiResponse<T> {
+    /// Extracts a user-friendly error or detail message from the response.
     pub fn error_message(&self) -> String {
         self.error.as_ref()
-            .map(|v| if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() })
-            .or_else(|| self.detail.as_ref().map(|v| if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() }))
+            .map(|v| if let Some(s) = v.as_str() { s.to_string() } else { v.to_string() })
+            .or_else(|| self.detail.as_ref().map(|v| if let Some(s) = v.as_str() { s.to_string() } else { v.to_string() }))
             .unwrap_or_else(|| "Unknown API Error".to_string())
     }
 }
-pub mod api_types;

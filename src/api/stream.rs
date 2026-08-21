@@ -1,6 +1,6 @@
 use crate::client::TorBoxClient;
 use crate::error::{TorBoxError, Result};
-use crate::models::ApiResponse;
+use crate::models::{ApiResponse, stream::*};
 
 /// Namespace for Stream operations.
 pub struct Stream<'a> {
@@ -12,13 +12,18 @@ impl<'a> Stream<'a> {
         Self { client }
     }
 
-    /// Create Stream
+    /// Create Stream URL.
     #[tracing::instrument(skip(self))]
-    pub async fn create_stream(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("stream/createstream")?;
+    pub async fn create_stream(&self, id: u64, file_id: u64, stream_type: Option<&str>) -> Result<String> {
+        let mut url = self.client.base_url().join("stream/createstream")?;
+        url.query_pairs_mut().append_pair("id", &id.to_string());
+        url.query_pairs_mut().append_pair("file_id", &file_id.to_string());
+        if let Some(st) = stream_type {
+            url.query_pairs_mut().append_pair("type", st);
+        }
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<String> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
@@ -27,17 +32,22 @@ impl<'a> Stream<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing stream URL response".to_string(),
         })
     }
 
-    /// Get Stream Data
+    /// Get Stream Data.
     #[tracing::instrument(skip(self))]
-    pub async fn get_stream_data(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("stream/getstreamdata")?;
+    pub async fn get_stream_data(&self, id: u64, file_id: u64, stream_type: Option<&str>) -> Result<StreamData> {
+        let mut url = self.client.base_url().join("stream/getstreamdata")?;
+        url.query_pairs_mut().append_pair("id", &id.to_string());
+        url.query_pairs_mut().append_pair("file_id", &file_id.to_string());
+        if let Some(st) = stream_type {
+            url.query_pairs_mut().append_pair("type", st);
+        }
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<StreamData> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
@@ -46,7 +56,7 @@ impl<'a> Stream<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing stream data response".to_string(),
         })
     }
 }

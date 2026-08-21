@@ -10,24 +10,34 @@ pub enum WebDownloadState {
     Completed,
     Paused,
     Error,
-    // Add other states as encountered
     #[serde(untagged)]
     Other(String),
+}
+
+impl Default for WebDownloadState {
+    fn default() -> Self {
+        WebDownloadState::Other("unknown".to_string())
+    }
 }
 
 /// A web download returned by the API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebDownload {
     pub id: u64,
-    pub hash: String,
+    #[serde(default)]
+    pub hash: Option<String>,
+    #[serde(default)]
     pub name: String,
-    pub size: u64,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
     pub download_state: WebDownloadState,
-    pub download_speed: u64,
+    #[serde(default)]
+    pub download_speed: i64,
+    #[serde(default)]
     pub progress: f64,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
-    // Add more fields if necessary, like files, etc.
 }
 
 /// The response returned when a new web download is created/added.
@@ -35,7 +45,6 @@ pub struct WebDownload {
 pub struct CreateWebDlResponse {
     #[serde(alias = "id")]
     pub webdownload_id: u64,
-    pub hash: String,
+    pub hash: Option<String>,
     pub auth_id: Option<String>,
 }
-

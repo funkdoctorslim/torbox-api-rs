@@ -151,6 +151,53 @@ impl<'a> Torrents<'a> {
         })
     }
 
+    /// Async create a new torrent.
+    #[tracing::instrument(skip(self))]
+    pub async fn async_create(&self, req: CreateTorrentRequest) -> Result<crate::models::torrents::CreateTorrentResponse> {
+        let url = self.client.base_url().join("torrents/asynccreatetorrent")?;
+        
+        let mut form = multipart::Form::new();
+        
+        match req.source {
+            TorrentSource::Magnet(magnet) => {
+                form = form.text("magnet", magnet);
+            }
+            TorrentSource::File { name, content } => {
+                let part = multipart::Part::bytes(content).file_name(name);
+                form = form.part("file", part);
+            }
+        }
+        
+        if let Some(seed_time) = req.seed_time {
+            form = form.text("seed_time", seed_time.to_string());
+        }
+        
+        if let Some(allow_zip) = req.allow_zip {
+            form = form.text("allow_zip", allow_zip.to_string());
+        }
+
+        let response = self.client.reqwest_client()
+            .post(url)
+            .multipart(form)
+            .send()
+            .await?;
+
+        let status = response.status();
+        let body: ApiResponse<crate::models::torrents::CreateTorrentResponse> = response.json().await?;
+
+        if !body.success {
+            return Err(TorBoxError::Api {
+                status: status.as_u16(),
+                message: body.error_message(),
+            });
+        }
+
+        body.data.ok_or_else(|| TorBoxError::Api {
+            status: status.as_u16(),
+            message: "API reported success but returned no torrent data".to_string(),
+        })
+    }
+
     /// Control the state of a torrent.
     #[tracing::instrument(skip(self))]
     pub async fn control(&self, target: TorrentControlTarget, action: TorrentAction) -> Result<()> {

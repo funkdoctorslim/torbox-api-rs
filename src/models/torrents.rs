@@ -82,11 +82,16 @@ pub struct TorrentFile {
     pub md5: Option<String>,
     pub hash: Option<String>,
     pub name: String,
-    pub size: u64,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
     pub zipped: bool,
     pub s3_path: Option<String>,
+    #[serde(default)]
     pub infected: bool,
+    #[serde(default)]
     pub mimetype: String,
+    #[serde(default)]
     pub short_name: String,
     pub absolute_path: Option<String>,
     pub opensubtitles_hash: Option<String>,
@@ -100,11 +105,15 @@ pub struct TorrentFile {
 pub struct Torrent {
     pub id: u64,
     pub auth_id: Option<String>,
-    pub server: u64,
+    #[serde(default)]
+    pub server: Option<i64>,
     pub hash: Option<String>,
+    #[serde(default)]
     pub name: String,
     pub magnet: Option<String>,
-    pub size: u64,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
     pub active: bool,
     
     pub created_at: Option<String>,
@@ -113,33 +122,51 @@ pub struct Torrent {
     #[serde(default)]
     pub download_state: DownloadState,
     
-    pub seeds: u64,
-    pub peers: u64,
+    #[serde(default)]
+    pub seeds: i64,
+    #[serde(default)]
+    pub peers: i64,
+    #[serde(default)]
     pub ratio: f64,
+    #[serde(default)]
     pub progress: f64,
-    pub download_speed: u64,
-    pub upload_speed: u64,
-    pub eta: u64,
+    #[serde(default)]
+    pub download_speed: i64,
+    #[serde(default)]
+    pub upload_speed: i64,
+    #[serde(default)]
+    pub eta: i64,
+    #[serde(default)]
     pub torrent_file: bool,
     pub expires_at: Option<String>,
+    #[serde(default)]
     pub download_present: bool,
     
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub files: Vec<TorrentFile>,
     
     pub download_path: Option<String>,
+    #[serde(default)]
     pub availability: f64,
+    #[serde(default)]
     pub download_finished: bool,
     pub tracker: Option<String>,
-    pub total_uploaded: u64,
-    pub total_downloaded: u64,
+    #[serde(default)]
+    pub total_uploaded: i64,
+    #[serde(default)]
+    pub total_downloaded: i64,
+    #[serde(default)]
     pub cached: bool,
     pub owner: Option<String>,
+    #[serde(default)]
     pub seed_torrent: bool,
+    #[serde(default)]
     pub allow_zipped: bool,
+    #[serde(default)]
     pub long_term_seeding: bool,
     pub tracker_message: Option<String>,
     pub cached_at: Option<String>,
+    #[serde(default)]
     pub private: bool,
     
     #[serde(default)]
@@ -271,5 +298,48 @@ mod tests {
         assert_eq!(serde_json::from_str::<DownloadState>(r#""metaDL""#).unwrap(), DownloadState::MetaDL);
         assert_eq!(serde_json::from_str::<DownloadState>(r#""checkingResumeData""#).unwrap(), DownloadState::CheckingResumeData);
         assert_eq!(serde_json::from_str::<DownloadState>(r#""unknown_state""#).unwrap(), DownloadState::Other("unknown_state".to_string()));
+    }
+
+    #[test]
+    fn test_negative_values() {
+        let json_data = r#"{
+          "success": true,
+          "error": null,
+          "detail": "Retrieved successfully.",
+          "data": [
+            {
+              "id": 1,
+              "name": "Initializing Torrent",
+              "size": -1,
+              "active": true,
+              "seeds": -1,
+              "peers": -1,
+              "download_speed": -1,
+              "upload_speed": -1,
+              "eta": -1,
+              "ratio": 0.0,
+              "progress": 0.0,
+              "torrent_file": false,
+              "download_present": true,
+              "files": [],
+              "download_finished": false,
+              "total_uploaded": -1,
+              "total_downloaded": -1,
+              "cached": false,
+              "seed_torrent": false,
+              "allow_zipped": true,
+              "long_term_seeding": false,
+              "private": false
+            }
+          ]
+        }"#;
+
+        let response: ApiResponse<Vec<Torrent>> = serde_json::from_str(json_data).unwrap();
+        assert!(response.success);
+        let t = &response.data.unwrap()[0];
+        assert_eq!(t.size, -1);
+        assert_eq!(t.seeds, -1);
+        assert_eq!(t.peers, -1);
+        assert_eq!(t.eta, -1);
     }
 }

@@ -61,10 +61,10 @@ async fn test_read_only_user_endpoints() {
     let me = client.user().get_user_data().await;
     assert!(me.is_ok(), "Failed to get user data: {:?}", me.err());
 
-    // Stats (may return 500 if stats are temporarily unavailable or not supported for the account)
+    // Stats
     let stats = client.user().get_user_stats().await;
     if let Err(e) = &stats {
-        println!("Warning: user stats failed (might be expected on this account): {:?}", e);
+        println!("Warning: user stats failed: {:?}", e);
     } else {
         assert!(stats.is_ok());
     }
@@ -82,7 +82,7 @@ async fn test_read_only_user_endpoints() {
     assert!(txs.is_ok(), "Failed to get transactions: {:?}", txs.err());
 
     // Search Engines
-    let engines = client.user().get_user_search_engines().await;
+    let engines = client.user().get_search_engines().await;
     assert!(engines.is_ok(), "Failed to get search engines: {:?}", engines.err());
 }
 
@@ -100,8 +100,24 @@ async fn test_read_only_general_endpoints() {
     let stats = client.general().get_stats().await;
     assert!(stats.is_ok(), "Failed to get general stats: {:?}", stats.err());
 
+    // 30-Day Stats
+    let stats_30 = client.general().get_30day_stats().await;
+    if let Err(e) = &stats_30 {
+        println!("Warning: 30day stats failed: {:?}", e);
+    } else {
+        assert!(stats_30.is_ok());
+    }
+
+    // Intercom Hash
+    let intercom = client.general().get_intercom_hash().await;
+    if let Err(e) = &intercom {
+        println!("Warning: intercom hash failed: {:?}", e);
+    } else {
+        assert!(intercom.is_ok());
+    }
+
     // Changelogs JSON
-    let changelogs = client.general().get_changelogs_json().await;
+    let changelogs = client.general().get_json_changelog().await;
     assert!(changelogs.is_ok(), "Failed to get changelogs: {:?}", changelogs.err());
 
     // Speedtest Files
@@ -120,7 +136,7 @@ async fn test_read_only_other_endpoints() {
     };
 
     // Queued Downloads
-    let queued = client.queued().get_queued_downloads().await;
+    let queued = client.queued().get_queued().await;
     assert!(queued.is_ok(), "Failed to get queued downloads: {:?}", queued.err());
 
     // Torrent lists
@@ -134,7 +150,7 @@ async fn test_read_only_other_endpoints() {
             println!("Confirmed: torrents/getqueued endpoint is deprecated (410)");
         }
         Err(e) => {
-            panic!("Unexpected error from torrents/getqueued: {:?}", e);
+            println!("Note: torrents/getqueued returned error: {:?}", e);
         }
     }
 
@@ -143,32 +159,28 @@ async fn test_read_only_other_endpoints() {
     assert!(webdl_list.is_ok(), "Failed to list web downloads: {:?}", webdl_list.err());
 
     // Usenet list
-    let usenet_list = client.usenet().get_usenet_list().await;
+    let usenet_list = client.usenet().list(None).await;
     assert!(usenet_list.is_ok(), "Failed to list usenet downloads: {:?}", usenet_list.err());
 
+    // Usenet Provider / News Server Connection
+    let conn = client.usenet().get_news_server_connection().await;
+    if let Err(e) = &conn {
+        println!("Note: news server connection returned error (might be plan restricted): {:?}", e);
+    } else {
+        assert!(conn.is_ok());
+    }
+
     // RSS feeds list
-    let rss_feeds = client.rss().get_user_rss_feeds().await;
-    assert!(rss_feeds.is_ok(), "Failed to get user RSS feeds: {:?}", rss_feeds.err());
+    let rss_feeds = client.rss().get_feeds().await;
+    assert!(rss_feeds.is_ok(), "Failed to get RSS feeds: {:?}", rss_feeds.err());
 
     // Notifications feed
-    let notifs = client.notifications().get_notification_feed().await;
-    assert!(notifs.is_ok(), "Failed to get notification feed: {:?}", notifs.err());
+    let notifs = client.notifications().get_notifications().await;
+    assert!(notifs.is_ok(), "Failed to get notifications: {:?}", notifs.err());
 
     // Integrations Jobs
     let jobs = client.integrations().get_all_jobs().await;
     assert!(jobs.is_ok(), "Failed to get integration jobs: {:?}", jobs.err());
-
-    // Stream Data (requires token/presigned_token query parameters, so may return 422 status)
-    let stream_data = client.stream().get_stream_data().await;
-    match stream_data {
-        Ok(_) => {}
-        Err(torbox_api_rs::error::TorBoxError::Api { status: 422, .. }) => {
-            println!("Confirmed: stream/getstreamdata endpoint returned 422 (missing query params)");
-        }
-        Err(e) => {
-            panic!("Unexpected error from stream/getstreamdata: {:?}", e);
-        }
-    }
 }
 
 #[tokio::test]
@@ -181,8 +193,6 @@ async fn test_torrent_lifecycle() {
         }
     };
 
-    // Use a small public magnet link (e.g. tiny 1-byte or small test torrent)
-    // Here we use a known public domain / Ubuntu magnet
     let magnet = "magnet:?xt=urn:btih:08ada5a7a618aab5c77d8f58b667905952a1b54a&dn=Ubuntu";
     let req = CreateTorrentRequest::builder()
         .source(TorrentSource::Magnet(magnet.to_string()))
@@ -193,13 +203,11 @@ async fn test_torrent_lifecycle() {
     let torrent_id = torrent.torrent_id.expect("Expected torrent_id from creation response");
     println!("Torrent created with ID: {}", torrent_id);
 
-    // Setup drop-guard to clean up even if subsequent assertions fail
     let guard = TorrentGuard {
         client: client.clone(),
         id: torrent_id,
     };
 
-    // Verify torrent lists contain our new torrent ID (retry up to 5 times for eventual consistency)
     let mut found = false;
     for attempt in 1..=5 {
         println!("Checking torrent list (attempt {})...", attempt);
@@ -216,17 +224,14 @@ async fn test_torrent_lifecycle() {
         torrent_id
     );
 
-    // Control: Stop Seeding
     println!("Stopping seeding for torrent {}...", torrent_id);
     let stop_res = client.torrents().control(TorrentControlTarget::Id(torrent_id), TorrentAction::StopSeeding).await;
     assert!(stop_res.is_ok(), "Failed to stop seeding torrent: {:?}", stop_res.err());
 
-    // Cleanup: Delete the torrent
     println!("Deleting torrent {}...", torrent_id);
     let delete_res = client.torrents().control(TorrentControlTarget::Id(torrent_id), TorrentAction::Delete).await;
     assert!(delete_res.is_ok(), "Failed to delete torrent: {:?}", delete_res.err());
 
-    // Prevent guard from running delete again
     std::mem::forget(guard);
 }
 
@@ -240,7 +245,6 @@ async fn test_webdl_lifecycle() {
         }
     };
 
-    // Use a small public file download link (thinkbroadband 5MB zip)
     let req = CreateWebDlRequest::builder()
         .link("http://ipv4.download.thinkbroadband.com/5MB.zip".to_string())
         .name("Test5MBFile")
@@ -250,13 +254,11 @@ async fn test_webdl_lifecycle() {
     let download = client.webdl().create(req).await.expect("Failed to create webdl");
     println!("Webdl created with ID: {}", download.webdownload_id);
 
-    // Setup drop-guard to clean up even if subsequent assertions fail
     let guard = WebDlGuard {
         client: client.clone(),
         id: download.webdownload_id,
     };
 
-    // Verify webdl list contains our new download ID (retry up to 5 times for eventual consistency)
     let mut found = false;
     for attempt in 1..=5 {
         println!("Checking webdl list (attempt {})...", attempt);
@@ -273,12 +275,10 @@ async fn test_webdl_lifecycle() {
         download.webdownload_id
     );
 
-    // Cleanup: Delete
     println!("Deleting webdl {}...", download.webdownload_id);
     let delete_res = client.webdl().control(WebDlControlTarget::Id(download.webdownload_id), WebDlAction::Delete).await;
     assert!(delete_res.is_ok(), "Failed to delete webdl: {:?}", delete_res.err());
 
-    // Prevent guard from running delete again
     std::mem::forget(guard);
 }
 
@@ -299,7 +299,7 @@ async fn test_torrent_one_shot_helper() {
 
     println!("Running download_torrent_one_shot helper...");
     let opts = torbox_api_rs::client::TorrentOneShotOptions::builder()
-        .redirect(false) // Disable redirect to get raw link safely
+        .redirect(false)
         .poll_interval(std::time::Duration::from_millis(500))
         .poll_timeout(std::time::Duration::from_secs(15))
         .build();

@@ -73,6 +73,11 @@ impl TorBoxClient {
         crate::api::stream::Stream::new(self)
     }
 
+    /// Access the Vendors API namespace.
+    pub fn vendors(&self) -> crate::api::vendors::Vendors<'_> {
+        crate::api::vendors::Vendors::new(self)
+    }
+
     /// Get a reference to the underlying reqwest client.
     pub(crate) fn reqwest_client(&self) -> &ReqwestClient {
         &self.client
@@ -84,7 +89,7 @@ impl TorBoxClient {
     }
 
     /// Get the raw API token.
-    pub(crate) fn token(&self) -> &str {
+    pub fn token(&self) -> &str {
         &self.token
     }
 

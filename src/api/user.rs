@@ -1,7 +1,29 @@
 use crate::client::TorBoxClient;
 use crate::error::{TorBoxError, Result};
-use crate::models::ApiResponse;
-use crate::models::api_types::*;
+use crate::models::{ApiResponse, user::*};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+
+/// Request payload for refreshing API token.
+#[derive(Debug, Clone, Serialize)]
+pub struct RefreshTokenPayload {
+    pub refresh_token: String,
+}
+
+/// Request payload for adding search engine.
+#[derive(Debug, Clone, Serialize, TypedBuilder)]
+pub struct AddSearchEngineRequest {
+    pub name: String,
+    pub url: String,
+    pub search_url: String,
+}
+
+/// Request payload for controlling search engine.
+#[derive(Debug, Clone, Serialize)]
+pub struct ControlSearchEngineRequest {
+    pub engine_id: u64,
+    pub operation: String,
+}
 
 /// Namespace for User operations.
 pub struct User<'a> {
@@ -13,13 +35,12 @@ impl<'a> User<'a> {
         Self { client }
     }
 
-    /// Refresh API Token
+    /// Refresh API Token.
     #[tracing::instrument(skip(self))]
-    pub async fn refresh_api_token(&self, payload: Refreshtokenschema) -> Result<serde_json::Value> {
+    pub async fn refresh_api_token(&self, refresh_token: &str) -> Result<serde_json::Value> {
         let url = self.client.base_url().join("user/refreshtoken")?;
-        let mut req = self.client.reqwest_client().post(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
+        let payload = RefreshTokenPayload { refresh_token: refresh_token.to_string() };
+        let response = self.client.reqwest_client().post(url).json(&payload).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -28,18 +49,16 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(body.data.unwrap_or(serde_json::Value::Null))
     }
 
-    /// Get User Data
+    /// Get User Data.
     #[tracing::instrument(skip(self))]
-    pub async fn get_user_data(&self) -> Result<serde_json::Value> {
+    pub async fn get_user_data(&self) -> Result<UserData> {
         let url = self.client.base_url().join("user/me")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<UserData> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
@@ -48,17 +67,18 @@ impl<'a> User<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing user data payload".to_string(),
         })
     }
 
-    /// Add Referral To Account
+    /// Add Referral To Account.
     #[tracing::instrument(skip(self))]
-    pub async fn add_referral_to_account(&self, payload: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    pub async fn add_referral_to_account(&self, referral_code: &str) -> Result<()> {
         let url = self.client.base_url().join("user/addreferral")?;
-        let mut req = self.client.reqwest_client().post(url);
-        if let Some(p) = payload { req = req.json(&p); }
-        let response = req.send().await?;
+        #[derive(Serialize)]
+        struct ReferralReq<'a> { referral_code: &'a str }
+
+        let response = self.client.reqwest_client().post(url).json(&ReferralReq { referral_code }).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -67,12 +87,10 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Get Confirmation Code
+    /// Get Confirmation Code.
     #[tracing::instrument(skip(self))]
     pub async fn get_confirmation_code(&self) -> Result<serde_json::Value> {
         let url = self.client.base_url().join("user/getconfirmation")?;
@@ -87,17 +105,17 @@ impl<'a> User<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing confirmation code payload".to_string(),
         })
     }
 
-    /// Start Device Code Authorization Process
+    /// Start Device Code Authorization Process.
     #[tracing::instrument(skip(self))]
-    pub async fn start_device_code_authorization_process(&self) -> Result<serde_json::Value> {
+    pub async fn start_device_code_authorization_process(&self) -> Result<DeviceCodeResponse> {
         let url = self.client.base_url().join("user/auth/device/start")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<DeviceCodeResponse> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
@@ -106,17 +124,37 @@ impl<'a> User<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing device code payload".to_string(),
         })
     }
 
-    /// Get Token From Device Code Process
+    /// Get Token From Device Code.
     #[tracing::instrument(skip(self))]
-    pub async fn get_token_from_device_code_process(&self, payload: Devicetokenschema) -> Result<serde_json::Value> {
+    pub async fn get_token_from_device_code(&self, device_code: &str) -> Result<DeviceTokenResponse> {
         let url = self.client.base_url().join("user/auth/device/token")?;
-        let mut req = self.client.reqwest_client().post(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
+        #[derive(Serialize)]
+        struct TokenReq<'a> { device_code: &'a str }
+
+        let response = self.client.reqwest_client().post(url).json(&TokenReq { device_code }).send().await?;
+        let status = response.status();
+        let body: ApiResponse<DeviceTokenResponse> = response.json().await?;
+        if !body.success {
+            return Err(TorBoxError::Api {
+                status: status.as_u16(),
+                message: body.error_message(),
+            });
+        }
+        body.data.ok_or_else(|| TorBoxError::Api {
+            status: status.as_u16(),
+            message: "Missing device token payload".to_string(),
+        })
+    }
+
+    /// Delete User Account.
+    #[tracing::instrument(skip(self))]
+    pub async fn delete_account(&self) -> Result<()> {
+        let url = self.client.base_url().join("user/deleteme")?;
+        let response = self.client.reqwest_client().delete(url).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -125,18 +163,16 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Get Referral Data
+    /// Get Referral Data.
     #[tracing::instrument(skip(self))]
-    pub async fn get_referral_data(&self) -> Result<serde_json::Value> {
+    pub async fn get_referral_data(&self) -> Result<ReferralData> {
         let url = self.client.base_url().join("user/referraldata")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<ReferralData> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
@@ -145,74 +181,64 @@ impl<'a> User<'a> {
         }
         body.data.ok_or_else(|| TorBoxError::Api {
             status: status.as_u16(),
-            message: "Missing data payload".to_string()
+            message: "Missing referral data payload".to_string(),
         })
     }
 
-    /// Get Subscriptions
+    /// Get Subscriptions.
     #[tracing::instrument(skip(self))]
-    pub async fn get_subscriptions(&self) -> Result<serde_json::Value> {
+    pub async fn get_subscriptions(&self) -> Result<Vec<UserSubscription>> {
         let url = self.client.base_url().join("user/subscriptions")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<Vec<UserSubscription>> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
                 message: body.error_message(),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        Ok(body.data.unwrap_or_default())
     }
 
-    /// Get Transactions
+    /// Get Transactions.
     #[tracing::instrument(skip(self))]
-    pub async fn get_transactions(&self) -> Result<serde_json::Value> {
+    pub async fn get_transactions(&self) -> Result<Vec<UserTransaction>> {
         let url = self.client.base_url().join("user/transactions")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<Vec<UserTransaction>> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
                 message: body.error_message(),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        Ok(body.data.unwrap_or_default())
     }
 
-    /// Get Transaction PDF
+    /// Get Transaction PDF.
     #[tracing::instrument(skip(self))]
-    pub async fn get_transaction_pdf(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("user/transaction/pdf")?;
+    pub async fn get_transaction_pdf(&self, transaction_id: &str) -> Result<Vec<u8>> {
+        let mut url = self.client.base_url().join("user/transaction/pdf")?;
+        url.query_pairs_mut().append_pair("transaction_id", transaction_id);
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
+        if !status.is_success() {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
-                message: body.error_message(),
+                message: format!("HTTP error {}", status),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        let bytes = response.bytes().await?;
+        Ok(bytes.to_vec())
     }
 
-    /// Edit User Settings
-    #[tracing::instrument(skip(self))]
-    pub async fn edit_user_settings(&self, payload: Basesettingsmodel) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("user/settings/editsettings")?;
-        let mut req = self.client.reqwest_client().put(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
+    /// Add Search Engine.
+    #[tracing::instrument(skip(self, req))]
+    pub async fn add_search_engine(&self, req: AddSearchEngineRequest) -> Result<()> {
+        let url = self.client.base_url().join("user/settings/addsearchengines")?;
+        let response = self.client.reqwest_client().put(url).json(&req).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -221,37 +247,30 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Get User Search Engines
+    /// Get Search Engines.
     #[tracing::instrument(skip(self))]
-    pub async fn get_user_search_engines(&self) -> Result<serde_json::Value> {
+    pub async fn get_search_engines(&self) -> Result<Vec<SearchEngine>> {
         let url = self.client.base_url().join("user/settings/searchengines")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<Vec<SearchEngine>> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
                 message: body.error_message(),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        Ok(body.data.unwrap_or_default())
     }
 
-    /// Control Search Engine
-    #[tracing::instrument(skip(self))]
-    pub async fn control_search_engine(&self, payload: Controlsearchengine) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("user/settings/controlsearchengines")?;
-        let mut req = self.client.reqwest_client().post(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
+    /// Edit General Settings.
+    #[tracing::instrument(skip(self, settings))]
+    pub async fn edit_settings(&self, settings: BaseSettings) -> Result<()> {
+        let url = self.client.base_url().join("user/settings/editsettings")?;
+        let response = self.client.reqwest_client().put(url).json(&settings).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -260,52 +279,10 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Edit Search Engine
-    #[tracing::instrument(skip(self))]
-    pub async fn edit_search_engine(&self, payload: Searchengineeditmodel) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("user/settings/modifysearchengines")?;
-        let mut req = self.client.reqwest_client().post(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
-    }
-
-    /// Add Search Engine
-    #[tracing::instrument(skip(self))]
-    pub async fn add_search_engine(&self, payload: Searchenginemodel) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("user/settings/addsearchengines")?;
-        let mut req = self.client.reqwest_client().put(url);
-        req = req.json(&payload);
-        let response = req.send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
-    }
-
-    /// Get User Stats
+    /// Get User Stats.
     #[tracing::instrument(skip(self))]
     pub async fn get_user_stats(&self) -> Result<serde_json::Value> {
         let url = self.client.base_url().join("user/stats")?;
@@ -318,9 +295,6 @@ impl<'a> User<'a> {
                 message: body.error_message(),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        Ok(body.data.unwrap_or(serde_json::Value::Null))
     }
 }

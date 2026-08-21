@@ -1,6 +1,6 @@
 use crate::client::TorBoxClient;
 use crate::error::{TorBoxError, Result};
-use crate::models::ApiResponse;
+use crate::models::{ApiResponse, notifications::*};
 
 /// Namespace for Notifications operations.
 pub struct Notifications<'a> {
@@ -12,51 +12,43 @@ impl<'a> Notifications<'a> {
         Self { client }
     }
 
-    /// Get RSS Notification Feed
+    /// Get current notifications.
     #[tracing::instrument(skip(self))]
-    pub async fn get_rss_notification_feed(&self) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("notifications/rss")?;
-        let response = self.client.reqwest_client().get(url).send().await?;
-        let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
-        if !body.success {
-            return Err(TorBoxError::Api {
-                status: status.as_u16(),
-                message: body.error_message(),
-            });
-        }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
-    }
-
-    /// Get Notification Feed
-    #[tracing::instrument(skip(self))]
-    pub async fn get_notification_feed(&self) -> Result<serde_json::Value> {
+    pub async fn get_notifications(&self) -> Result<Vec<NotificationItem>> {
         let url = self.client.base_url().join("notifications/mynotifications")?;
         let response = self.client.reqwest_client().get(url).send().await?;
         let status = response.status();
-        let body: ApiResponse<serde_json::Value> = response.json().await?;
+        let body: ApiResponse<Vec<NotificationItem>> = response.json().await?;
         if !body.success {
             return Err(TorBoxError::Api {
                 status: status.as_u16(),
                 message: body.error_message(),
             });
         }
-        body.data.ok_or_else(|| TorBoxError::Api {
-            status: status.as_u16(),
-            message: "Missing data payload".to_string()
-        })
+        Ok(body.data.unwrap_or_default())
     }
 
-    /// Clear All Notifications
+    /// Get RSS notifications.
     #[tracing::instrument(skip(self))]
-    pub async fn clear_all_notifications(&self, payload: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    pub async fn get_rss_notifications(&self) -> Result<Vec<NotificationRssItem>> {
+        let url = self.client.base_url().join("notifications/rss")?;
+        let response = self.client.reqwest_client().get(url).send().await?;
+        let status = response.status();
+        let body: ApiResponse<Vec<NotificationRssItem>> = response.json().await?;
+        if !body.success {
+            return Err(TorBoxError::Api {
+                status: status.as_u16(),
+                message: body.error_message(),
+            });
+        }
+        Ok(body.data.unwrap_or_default())
+    }
+
+    /// Clear all notifications.
+    #[tracing::instrument(skip(self))]
+    pub async fn clear_all_notifications(&self) -> Result<()> {
         let url = self.client.base_url().join("notifications/clear")?;
-        let mut req = self.client.reqwest_client().post(url);
-        if let Some(p) = payload { req = req.json(&p); }
-        let response = req.send().await?;
+        let response = self.client.reqwest_client().post(url).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -65,18 +57,15 @@ impl<'a> Notifications<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Clear Single Notification
+    /// Clear a specific notification by ID.
     #[tracing::instrument(skip(self))]
-    pub async fn clear_single_notification(&self, payload: Option<serde_json::Value>) -> Result<serde_json::Value> {
-        let url = self.client.base_url().join("notifications/clear/{{notification_id}}")?;
-        let mut req = self.client.reqwest_client().post(url);
-        if let Some(p) = payload { req = req.json(&p); }
-        let response = req.send().await?;
+    pub async fn clear_notification(&self, notification_id: u64) -> Result<()> {
+        let path = format!("notifications/clear/{}", notification_id);
+        let url = self.client.base_url().join(&path)?;
+        let response = self.client.reqwest_client().post(url).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -85,18 +74,14 @@ impl<'a> Notifications<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 
-    /// Send Test Notification
+    /// Trigger a test notification.
     #[tracing::instrument(skip(self))]
-    pub async fn send_test_notification(&self, payload: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    pub async fn test_notification(&self) -> Result<()> {
         let url = self.client.base_url().join("notifications/test")?;
-        let mut req = self.client.reqwest_client().post(url);
-        if let Some(p) = payload { req = req.json(&p); }
-        let response = req.send().await?;
+        let response = self.client.reqwest_client().post(url).send().await?;
         let status = response.status();
         let body: ApiResponse<serde_json::Value> = response.json().await?;
         if !body.success {
@@ -105,8 +90,6 @@ impl<'a> Notifications<'a> {
                 message: body.error_message(),
             });
         }
-        Ok(body.data.unwrap_or_else(|| {
-            panic!("Missing data payload but request succeeded")
-        }))
+        Ok(())
     }
 }

@@ -8,3 +8,4 @@ pub mod rss;
 pub mod integrations;
 pub mod queued;
 pub mod stream;
+pub mod vendors;
