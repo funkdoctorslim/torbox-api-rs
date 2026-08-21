@@ -294,7 +294,7 @@ impl CreateTorrentRequest {
     }
 }
 
-/// Control action for active torrents.
+/// Control actions documented by `POST /v1/api/torrents/controltorrent`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TorrentAction {
@@ -302,8 +302,6 @@ pub enum TorrentAction {
     Resume,
     Delete,
     Reannounce,
-    #[serde(rename = "stop_seeding")]
-    StopSeeding,
 }
 
 /// Target of a control operation (single torrent or all torrents).
