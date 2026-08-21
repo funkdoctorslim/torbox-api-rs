@@ -9,7 +9,7 @@ use crate::models::id::QueuedId;
 pub enum QueuedItemType {
     Torrent,
     Usenet,
-    #[serde(rename = "webdownload")]
+    #[serde(rename = "webdl")]
     WebDownload,
 }
 
@@ -18,7 +18,7 @@ impl QueuedItemType {
         match self {
             Self::Torrent => "torrent",
             Self::Usenet => "usenet",
-            Self::WebDownload => "webdownload",
+            Self::WebDownload => "webdl",
         }
     }
 }
