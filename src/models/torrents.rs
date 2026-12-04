@@ -182,7 +182,7 @@ pub struct Torrent {
     pub cached: bool,
     pub owner: Option<String>,
     #[serde(default)]
-    pub seed_torrent: Option<i64>,
+    pub seed_torrent: Option<bool>,
     #[serde(default)]
     pub allow_zipped: bool,
     #[serde(default)]

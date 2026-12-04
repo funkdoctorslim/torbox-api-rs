@@ -23,7 +23,7 @@ async fn test_torrent_create_and_list() {
         .mock("GET", "/v1/api/torrents/mylist?bypass_cache=true&offset=0&limit=50")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"List","data":[{"id":42,"name":"Test Torrent","hash":"abcdef123456","size":1048576,"progress":1.0,"download_state":"completed","cached":true,"download_finished":true,"files":[{"id":1,"name":"file.mkv","size":1048576}]}]}"#)
+        .with_body(r#"{"success":true,"detail":"List","data":[{"id":42,"name":"Test Torrent","hash":"abcdef123456","size":1048576,"progress":1.0,"download_state":"completed","cached":true,"download_finished":true,"seed_torrent":true,"files":[{"id":1,"name":"file.mkv","size":1048576}]}]}"#)
         .create_async()
         .await;
 
@@ -57,6 +57,7 @@ async fn test_torrent_create_and_list() {
     assert_eq!(torrents[0].id, TorrentId(42));
     assert_eq!(torrents[0].files.len(), 1);
     assert_eq!(torrents[0].files[0].id, FileId(1));
+    assert_eq!(torrents[0].seed_torrent, Some(true));
 
     mock_create.assert_async().await;
     mock_list.assert_async().await;
