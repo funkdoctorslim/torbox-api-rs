@@ -288,6 +288,45 @@ async fn test_usenet_request_download() {
 }
 
 #[tokio::test]
+async fn test_usenet_request_download_batch() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("POST", "/v1/api/usenet/requestdl/batch?token=test_key&usenet_id=99")
+        .match_body(mockito::Matcher::Json(serde_json::json!({"file_ids": [1, 2]})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Links ready","data":[{"file_id":1,"success":true,"url":"https://dl.torbox.app/usenet/1","error":null},{"file_id":2,"success":true,"url":"https://dl.torbox.app/usenet/2","error":null}]}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let links = client
+        .usenet()
+        .request_download_batch(
+            UsenetId(99),
+            &[FileId(1), FileId(2)],
+            torbox_api_rs::models::usenet::RequestDownloadBatchOptions::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[1].file_id, Some(FileId(2)));
+    assert_eq!(
+        links[1].url.as_deref(),
+        Some("https://dl.torbox.app/usenet/2")
+    );
+    mock.assert_async().await;
+}
+
+#[tokio::test]
 async fn test_usenet_provider_endpoints() {
     let mut server = Server::new_async().await;
     let url = format!("{}/v1/api/", server.url());

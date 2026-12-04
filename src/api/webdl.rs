@@ -2,11 +2,11 @@ use serde::Serialize;
 
 use crate::error::{Result, TorBoxError};
 use crate::http::HttpClient;
-use crate::models::id::WebDownloadId;
+use crate::models::id::{FileId, WebDownloadId};
 use crate::models::webdl::{
     CreateWebDownloadRequest, CreateWebDownloadResponse, EditWebDownloadRequest, HosterInfo,
-    ListWebDownloadsOptions, RequestWebDownloadOptions, WebDownload, WebDownloadAction,
-    WebDownloadControlTarget,
+    ListWebDownloadsOptions, RequestDownloadBatchOptions, RequestDownloadLink,
+    RequestWebDownloadOptions, WebDownload, WebDownloadAction, WebDownloadControlTarget,
 };
 
 /// Namespace for Web Downloads (Debrid) operations.
@@ -142,6 +142,46 @@ impl<'a> WebDl<'a> {
 
         let req = self.http.get_url(url);
         self.http.execute_download_link(req).await
+    }
+
+    /// Request download links for several files in one call
+    /// (`POST /v1/api/webdl/requestdl/batch`).
+    #[tracing::instrument(skip(self, file_ids))]
+    pub async fn request_download_batch(
+        &self,
+        web_id: WebDownloadId,
+        file_ids: &[FileId],
+        opts: RequestDownloadBatchOptions<'_>,
+    ) -> Result<Vec<RequestDownloadLink>> {
+        let token = self.http.api_key().ok_or_else(|| {
+            TorBoxError::Config("API key is required to request download links".to_string())
+        })?;
+
+        let mut url = self.http.url("webdl/requestdl/batch")?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("token", token.as_str());
+            pairs.append_pair("web_id", &web_id.get().to_string());
+
+            if let Some(user_ip) = opts.user_ip {
+                pairs.append_pair("user_ip", user_ip);
+            }
+            if let Some(append_name) = opts.append_name {
+                pairs.append_pair("append_name", &append_name.to_string());
+            }
+        }
+
+        #[derive(Serialize)]
+        struct RequestDownloadBatch<'a> {
+            file_ids: &'a [u64],
+        }
+
+        let ids: Vec<u64> = file_ids.iter().map(|file_id| file_id.get()).collect();
+        let req = self
+            .http
+            .post_url(url)
+            .json(&RequestDownloadBatch { file_ids: &ids });
+        self.http.execute_json(req).await
     }
 
     /// Check cached availability of web download links/hashes in batch (`POST /v1/api/webdl/checkcached`).

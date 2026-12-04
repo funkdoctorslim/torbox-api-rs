@@ -16,9 +16,9 @@ A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) 
 - **Modular Namespaces**: Clean domain-driven namespaces matching TorBox API endpoints:
   - `general` — Server operational statistics, uptime root status, 30-day stats, changelogs (JSON/RSS), speed test endpoints.
   - `user` — User profile, settings, bandwidth usage, subscriptions, billing transactions, invoice PDFs, device auth flow.
-  - `torrents` — Torrent creation (magnet or file), async creation, lifecycle controls, list/get, cached checks, file info, metadata export (magnet & raw `.torrent` file), magnet-to-file conversion.
-  - `webdl` — Debrid web download creation (form-urlencoded), async creation, controls, link requests, hosters list, cache checks.
-  - `usenet` — Usenet NZB creation (multipart), async creation, controls, cache checks, news server / provider account info & password reset.
+  - `torrents` — Torrent creation (magnet or file), async creation, lifecycle controls, list/get, cached checks, single and batch download-link requests, file info, metadata export (magnet & raw `.torrent` file), magnet-to-file conversion.
+  - `webdl` — Debrid web download creation (form-urlencoded), async creation, controls, single and batch link requests, hosters list, cache checks.
+  - `usenet` — Usenet NZB creation (multipart), async creation, controls, single and batch link requests, cache checks, news server / provider account info & password reset.
   - `queued` — Queue management, inspection, starting/deleting queued downloads.
   - `rss` — RSS feed automation, creation, modification, feeds list, item listing, scan triggers.
   - `notifications` — User notification management, mark read / clear, test alerts, RSS notification feed.
@@ -34,7 +34,7 @@ Add `torbox-api-rs` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-torbox-api-rs = "0.1.0"
+torbox-api-rs = "0.2.0"
 tokio = { version = "1", features = ["full"] }
 ```
 

@@ -360,6 +360,45 @@ impl<'a> RequestDownloadOptions<'a> {
     }
 }
 
+/// A single download-link result returned by the batch request-download endpoints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequestDownloadLink {
+    #[serde(default)]
+    pub file_id: Option<FileId>,
+    #[serde(default)]
+    pub success: bool,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub error: Option<serde_json::Value>,
+}
+
+/// Options for requesting multiple download links at once.
+///
+/// The batch endpoints do not support ZIP links; request a ZIP through the
+/// single-link endpoint instead.
+#[derive(Debug, Clone, Default)]
+pub struct RequestDownloadBatchOptions<'a> {
+    pub user_ip: Option<&'a str>,
+    pub append_name: Option<bool>,
+}
+
+impl<'a> RequestDownloadBatchOptions<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn user_ip(mut self, user_ip: &'a str) -> Self {
+        self.user_ip = Some(user_ip);
+        self
+    }
+
+    pub fn append_name(mut self, append_name: bool) -> Self {
+        self.append_name = Some(append_name);
+        self
+    }
+}
+
 /// Options for listing torrents.
 #[derive(Debug, Clone, Default)]
 pub struct ListTorrentsOptions {

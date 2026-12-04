@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use crate::models::id::{FileId, QueuedId, WebDownloadId};
 use crate::models::torrents::TorrentFile;
+pub use crate::models::torrents::{RequestDownloadBatchOptions, RequestDownloadLink};
 
 /// The state of a web download.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

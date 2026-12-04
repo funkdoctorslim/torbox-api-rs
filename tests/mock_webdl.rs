@@ -185,6 +185,46 @@ async fn test_webdl_request_download() {
 }
 
 #[tokio::test]
+async fn test_webdl_request_download_batch() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_dl = server
+        .mock("POST", "/v1/api/webdl/requestdl/batch?token=test_key&web_id=88")
+        .match_body(mockito::Matcher::Json(serde_json::json!({"file_ids": [1, 2]})))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"success":true,"detail":"Links ready","data":[{"file_id":1,"success":true,"url":"https://dl.torbox.app/web/1","error":null},{"file_id":2,"success":false,"url":null,"error":"not cached"}]}"#)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let links = client
+        .webdl()
+        .request_download_batch(
+            WebDownloadId(88),
+            &[FileId(1), FileId(2)],
+            torbox_api_rs::models::webdl::RequestDownloadBatchOptions::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].url.as_deref(), Some("https://dl.torbox.app/web/1"));
+    assert!(!links[1].success);
+    assert_eq!(
+        links[1].error.as_ref().and_then(|v| v.as_str()),
+        Some("not cached")
+    );
+    mock_dl.assert_async().await;
+}
+
+#[tokio::test]
 async fn test_webdl_hosters() {
     let mut server = Server::new_async().await;
     let url = format!("{}/v1/api/", server.url());

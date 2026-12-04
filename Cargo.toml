@@ -1,6 +1,6 @@
 [package]
 name = "torbox-api-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A reliable, idiomatic async Rust client library for the TorBox API"
 readme = "README.md"
