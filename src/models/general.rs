@@ -35,10 +35,29 @@ pub struct ThirtyDayStats {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+/// A changelog entry identifier.
+///
+/// The API returns an integer today; older responses used a string.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ChangelogId {
+    Int(i64),
+    Str(String),
+}
+
+impl std::fmt::Display for ChangelogId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Int(value) => write!(f, "{value}"),
+            Self::Str(value) => f.write_str(value),
+        }
+    }
+}
+
 /// Changelog entry from JSON changelog feed (`GET /v1/api/changelogs/json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangelogEntry {
-    pub id: Option<String>,
+    pub id: Option<ChangelogId>,
     pub name: Option<String>,
     pub html: Option<String>,
     pub markdown: Option<String>,
@@ -132,5 +151,19 @@ impl<'a> SpeedtestOptions<'a> {
     pub fn test_length(mut self, length: &'a str) -> Self {
         self.test_length = Some(length);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changelog_id_accepts_int_and_string() {
+        let entry: ChangelogEntry = serde_json::from_str(r#"{"id":119}"#).unwrap();
+        assert_eq!(entry.id.unwrap().to_string(), "119");
+
+        let entry: ChangelogEntry = serde_json::from_str(r#"{"id":"v9.4"}"#).unwrap();
+        assert_eq!(entry.id.unwrap().to_string(), "v9.4");
     }
 }

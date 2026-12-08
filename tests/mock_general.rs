@@ -90,7 +90,7 @@ async fn test_general_changelogs_json() {
         .mock("GET", "/v1/api/changelogs/json")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Changelogs found.","data":[{"id":"1","name":"v1.0.0","html":"<p>Initial</p>","markdown":"Initial release","link":"https://torbox.app","created_at":"2025-01-01"}]}"#)
+        .with_body(r#"{"success":true,"detail":"Changelogs found.","data":[{"id":1,"name":"v1.0.0","html":"<p>Initial</p>","markdown":"Initial release","link":"https://torbox.app","created_at":"2025-01-01"}]}"#)
         .create_async()
         .await;
 
@@ -102,6 +102,10 @@ async fn test_general_changelogs_json() {
 
     let logs = client.general().changelogs_json().await.unwrap();
     assert_eq!(logs.len(), 1);
+    assert_eq!(
+        logs[0].id.as_ref().map(ToString::to_string).as_deref(),
+        Some("1")
+    );
     assert_eq!(logs[0].name.as_deref(), Some("v1.0.0"));
     assert_eq!(logs[0].markdown.as_deref(), Some("Initial release"));
     mock.assert_async().await;
