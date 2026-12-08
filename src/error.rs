@@ -2,7 +2,7 @@ use std::fmt;
 use thiserror::Error;
 
 /// An error returned by the TorBox API in its JSON response envelope.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TorBoxApiError {
     /// The HTTP status code returned by the server.
     pub status: reqwest::StatusCode,
@@ -10,6 +10,11 @@ pub struct TorBoxApiError {
     pub error: Option<String>,
     /// An optional human-readable detail or error message.
     pub detail: Option<String>,
+    /// Optional structured context returned alongside the error.
+    ///
+    /// TorBox uses this for account limits, for example `ACTIVE_LIMIT` returns
+    /// `active_limit` and `current_active_downloads`.
+    pub data: Option<serde_json::Value>,
 }
 
 impl fmt::Display for TorBoxApiError {

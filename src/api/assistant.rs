@@ -28,7 +28,7 @@ impl<'a> Assistant<'a> {
     #[tracing::instrument(skip(self, req))]
     pub async fn chat(&self, req: ChatRequest) -> Result<ChatStream> {
         let http_req = self.http.post_sse("assistant/chat")?.json(&req);
-        let response = http_req.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.http.send_request(http_req).await?;
         let status = response.status();
 
         if !status.is_success() {
@@ -193,6 +193,7 @@ async fn chat_error(response: reqwest::Response) -> TorBoxError {
             status,
             error: envelope.error,
             detail: envelope.detail,
+            data: envelope.data,
         });
     }
 

@@ -12,7 +12,8 @@ A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) 
 - **Strict API Contract Alignment**: Implemented and verified directly against the authoritative TorBox OpenAPI v1 specifications.
 - **Strong Typing**: Clean domain models, typed IDs (`TorrentId`, `WebDownloadId`, `UsenetId`, `QueuedId`, `RssFeedId`, `FileId`, `JobId`, `TagId`), and strongly-typed request and response structures.
 - **Secret Safety**: `ApiKey`, `SessionToken`, and `OAuthToken` newtypes with redacted `Debug` and `Display` implementations to prevent accidental secret leakage in logs or distributed traces.
-- **Structured Error Handling**: Deterministic `TorBoxError` and `TorBoxApiError` variants with raw response snippet capture for straightforward debugging.
+- **Structured Error Handling**: Deterministic `TorBoxError` and `TorBoxApiError` variants with raw response snippet capture and the API's structured `data` payload for straightforward debugging.
+- **Automatic Retries**: `429`, `500` and `503` answers are retried with `Retry-After` support or 2s/5s/15s backoff. Configurable with `TorBoxClientBuilder::max_retries`.
 - **Modular Namespaces**: Clean domain-driven namespaces matching TorBox API endpoints:
   - `general` — Server operational statistics, uptime root status, 30-day stats, paged changelogs (JSON/RSS), speed test endpoints.
   - `user` — User profile, settings, bandwidth usage, subscriptions, billing transactions, invoice PDFs, device auth flow.
@@ -192,6 +193,47 @@ while let Some(event) = chat.next_event().await? {
 }
 # Ok(())
 # }
+```
+
+---
+
+## Retries
+
+The client retries `429`, `500` and `503` responses three times by default. It waits for the
+`Retry-After` header when present, otherwise 2s, 5s and 15s. Requests with non-cloneable bodies
+(streamed multipart uploads) are sent once and never retried.
+
+```rust,no_run
+use std::time::Duration;
+use torbox_api_rs::TorBoxClient;
+
+# async fn run() -> Result<(), Box<dyn std::error::Error>> {
+let client = TorBoxClient::builder()
+    .api_key("your-key")
+    .max_retries(5)
+    .build()?;
+# Ok(()) }
+```
+
+API errors expose the server's structured `data`, which is useful for plan and account limits:
+
+```rust,no_run
+use torbox_api_rs::{TorBoxClient, TorBoxError};
+use torbox_api_rs::models::torrents::CreateTorrentRequest;
+
+# async fn run() -> Result<(), Box<dyn std::error::Error>> {
+let client = TorBoxClient::new("your-key")?;
+match client
+    .torrents()
+    .create(CreateTorrentRequest::magnet("magnet:?xt=urn:btih:..."))
+    .await
+{
+    Err(TorBoxError::Api(err)) if err.error.as_deref() == Some("ACTIVE_LIMIT") => {
+        println!("{:?}", err.data); // active_limit, current_active_downloads
+    }
+    _ => {}
+}
+# Ok(()) }
 ```
 
 ---

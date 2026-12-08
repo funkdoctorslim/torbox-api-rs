@@ -54,6 +54,7 @@ async fn test_error_429_rate_limited() {
     let client = TorBoxClient::builder()
         .base_url(url.as_str())
         .unwrap()
+        .max_retries(0)
         .build()
         .unwrap();
 
@@ -65,6 +66,99 @@ async fn test_error_429_rate_limited() {
         }
         other => panic!("Expected TorBoxError::Api, got: {other:?}"),
     }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_error_data_preserved() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("GET", "/v1/api/stats")
+        .with_status(403)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"success":false,"error":"ACTIVE_LIMIT","detail":"Active download limit reached.","data":{"active_limit":2,"current_active_downloads":2}}"#,
+        )
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .base_url(url.as_str())
+        .unwrap()
+        .max_retries(0)
+        .build()
+        .unwrap();
+
+    let err = client.general().stats().await.unwrap_err();
+    match err {
+        TorBoxError::Api(api_err) => {
+            assert_eq!(api_err.error.as_deref(), Some("ACTIVE_LIMIT"));
+            assert_eq!(
+                api_err.data,
+                Some(serde_json::json!({
+                    "active_limit": 2,
+                    "current_active_downloads": 2
+                }))
+            );
+        }
+        other => panic!("Expected TorBoxError::Api, got: {other:?}"),
+    }
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_retries_429_honouring_retry_after() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("GET", "/v1/api/stats")
+        .with_status(429)
+        .with_header("content-type", "application/json")
+        .with_header("retry-after", "0")
+        .with_body(r#"{"success":false,"error":"RATE_LIMITED","detail":"slow down"}"#)
+        .expect(2)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .base_url(url.as_str())
+        .unwrap()
+        .max_retries(1)
+        .build()
+        .unwrap();
+
+    let err = client.general().stats().await.unwrap_err();
+    assert!(matches!(err, TorBoxError::Api(_)));
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_retries_500_honouring_retry_after() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock = server
+        .mock("GET", "/v1/api/stats")
+        .with_status(500)
+        .with_header("content-type", "application/json")
+        .with_header("retry-after", "0")
+        .with_body(r#"{"success":false,"error":"DOWNLOAD_SERVER_ERROR","detail":"try again"}"#)
+        .expect(2)
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .base_url(url.as_str())
+        .unwrap()
+        .max_retries(1)
+        .build()
+        .unwrap();
+
+    let err = client.general().stats().await.unwrap_err();
+    assert!(matches!(err, TorBoxError::Api(_)));
     mock.assert_async().await;
 }
 

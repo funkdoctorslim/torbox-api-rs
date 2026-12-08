@@ -1,6 +1,7 @@
-use reqwest::{Client as ReqwestClient, RequestBuilder, header};
+use reqwest::{Client as ReqwestClient, RequestBuilder, StatusCode, header};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
+use std::time::Duration;
 use url::Url;
 
 use crate::auth::ApiKey;
@@ -8,6 +9,7 @@ use crate::error::{Result, TorBoxApiError, TorBoxError};
 use crate::models::response::ApiResponse;
 
 const MAX_SNIPPET_LEN: usize = 512;
+const RETRY_DELAYS_SECS: [u64; 3] = [2, 5, 15];
 
 /// Internal HTTP transport engine for communicating with the TorBox API.
 #[derive(Clone)]
@@ -16,6 +18,7 @@ pub(crate) struct HttpClient {
     pub(crate) base_url: Arc<Url>,
     pub(crate) api_key: Option<ApiKey>,
     pub(crate) auth_header: Option<header::HeaderValue>,
+    max_retries: u32,
 }
 
 impl HttpClient {
@@ -24,6 +27,7 @@ impl HttpClient {
         base_url: Url,
         api_key: Option<ApiKey>,
         auth_header: Option<header::HeaderValue>,
+        max_retries: u32,
     ) -> Self {
         let mut normalized_base = base_url;
         if !normalized_base.path().ends_with('/') {
@@ -37,6 +41,7 @@ impl HttpClient {
             base_url: Arc::new(normalized_base),
             api_key,
             auth_header,
+            max_retries,
         }
     }
 
@@ -117,12 +122,48 @@ impl HttpClient {
         self.prepare(self.client.delete(url))
     }
 
+    /// Sends a request, retrying `429`, `500` and `503` answers.
+    ///
+    /// `Retry-After` is honoured when present. Otherwise the delay grows from
+    /// 2s to 5s to 15s. Bodies that cannot be cloned (streamed multipart
+    /// uploads) are sent once and never retried.
+    pub(crate) async fn send_request(&self, builder: RequestBuilder) -> Result<reqwest::Response> {
+        let mut attempt = 0u32;
+        loop {
+            let Some(attempt_builder) = builder.try_clone() else {
+                return builder.send().await.map_err(TorBoxError::Transport);
+            };
+            let response = attempt_builder
+                .send()
+                .await
+                .map_err(TorBoxError::Transport)?;
+            let status = response.status();
+
+            if attempt < self.max_retries && is_retryable(status) {
+                let delay = retry_delay(&response, attempt);
+                tracing::warn!(
+                    status = %status,
+                    attempt = attempt + 1,
+                    max_attempts = self.max_retries + 1,
+                    wait_secs = delay.as_secs(),
+                    "retrying TorBox request"
+                );
+                drop(response);
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+                continue;
+            }
+
+            return Ok(response);
+        }
+    }
+
     /// Executes a request and deserializes the `data` field of the TorBox response.
     pub(crate) async fn execute_json<T: DeserializeOwned>(
         &self,
         builder: RequestBuilder,
     ) -> Result<T> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
@@ -142,10 +183,14 @@ impl HttpClient {
                             })
                         }
                     } else {
+                        let data = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                            .ok()
+                            .and_then(|parsed| parsed.data);
                         Err(TorBoxError::Api(TorBoxApiError {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data,
                         }))
                     }
                 }
@@ -159,6 +204,7 @@ impl HttpClient {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data: envelope.data,
                         }));
                     }
 
@@ -175,6 +221,7 @@ impl HttpClient {
                     status,
                     error: envelope.error,
                     detail: envelope.detail,
+                    data: envelope.data,
                 }));
             }
 
@@ -197,7 +244,7 @@ impl HttpClient {
         &self,
         builder: RequestBuilder,
     ) -> Result<Option<T>> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
@@ -207,10 +254,14 @@ impl HttpClient {
                     if envelope.success {
                         Ok(envelope.data)
                     } else {
+                        let data = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                            .ok()
+                            .and_then(|parsed| parsed.data);
                         Err(TorBoxError::Api(TorBoxApiError {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data,
                         }))
                     }
                 }
@@ -223,6 +274,7 @@ impl HttpClient {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data: envelope.data,
                         }));
                     }
 
@@ -239,6 +291,7 @@ impl HttpClient {
                 status,
                 error: envelope.error,
                 detail: envelope.detail,
+                data: envelope.data,
             }))
         } else {
             Err(TorBoxError::UnexpectedResponse {
@@ -254,7 +307,7 @@ impl HttpClient {
 
     /// Executes a request expecting an empty or ignored data payload on success.
     pub(crate) async fn execute_empty(&self, builder: RequestBuilder) -> Result<()> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
@@ -268,10 +321,14 @@ impl HttpClient {
                     if envelope.success {
                         Ok(())
                     } else {
+                        let data = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                            .ok()
+                            .and_then(|parsed| parsed.data);
                         Err(TorBoxError::Api(TorBoxApiError {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data,
                         }))
                     }
                 }
@@ -286,6 +343,7 @@ impl HttpClient {
                     status,
                     error: envelope.error,
                     detail: envelope.detail,
+                    data: envelope.data,
                 }));
             }
 
@@ -302,7 +360,7 @@ impl HttpClient {
 
     /// Executes a request and returns the raw string body (e.g. for RSS feeds, plaintext).
     pub(crate) async fn execute_text(&self, builder: RequestBuilder) -> Result<String> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
         let text = response.text().await.map_err(TorBoxError::Transport)?;
 
@@ -312,6 +370,7 @@ impl HttpClient {
                     status,
                     error: envelope.error,
                     detail: envelope.detail,
+                    data: envelope.data,
                 }));
             }
 
@@ -327,7 +386,7 @@ impl HttpClient {
 
     /// Executes a request and returns the raw byte payload (e.g. for binary PDF download, .torrent file).
     pub(crate) async fn execute_bytes(&self, builder: RequestBuilder) -> Result<Vec<u8>> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
         let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
 
@@ -337,6 +396,7 @@ impl HttpClient {
                     status,
                     error: envelope.error,
                     detail: envelope.detail,
+                    data: envelope.data,
                 }));
             }
 
@@ -355,7 +415,7 @@ impl HttpClient {
 
     /// Executes a download request that might return a 3xx redirect or a JSON URL string.
     pub(crate) async fn execute_download_link(&self, builder: RequestBuilder) -> Result<String> {
-        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let response = self.send_request(builder).await?;
         let status = response.status();
 
         // 1. Check for 3xx redirect response
@@ -391,10 +451,14 @@ impl HttpClient {
                             })
                         }
                     } else {
+                        let data = serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                            .ok()
+                            .and_then(|parsed| parsed.data);
                         Err(TorBoxError::Api(TorBoxApiError {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data,
                         }))
                     }
                 }
@@ -408,6 +472,7 @@ impl HttpClient {
                             status,
                             error: envelope.error,
                             detail: envelope.detail,
+                            data: envelope.data,
                         }));
                     }
 
@@ -426,6 +491,7 @@ impl HttpClient {
                     status,
                     error: envelope.error,
                     detail: envelope.detail,
+                    data: envelope.data,
                 }));
             }
 
@@ -444,6 +510,29 @@ fn format_snippet(bytes: &[u8]) -> Option<String> {
     }
     let s = String::from_utf8_lossy(bytes);
     Some(truncate_str(&s, MAX_SNIPPET_LEN))
+}
+
+fn is_retryable(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::INTERNAL_SERVER_ERROR
+            | StatusCode::SERVICE_UNAVAILABLE
+    )
+}
+
+fn retry_delay(response: &reqwest::Response, attempt: u32) -> Duration {
+    response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| {
+            Duration::from_secs(
+                RETRY_DELAYS_SECS[attempt.min(RETRY_DELAYS_SECS.len() as u32 - 1) as usize],
+            )
+        })
 }
 
 fn truncate_str(s: &str, max_len: usize) -> String {

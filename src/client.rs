@@ -14,6 +14,7 @@ use crate::http::HttpClient;
 
 const DEFAULT_BASE_URL: &str = "https://api.torbox.app/v1/api/";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_MAX_RETRIES: u32 = 3;
 
 /// The primary client for interacting with the TorBox HTTP API.
 #[derive(Clone)]
@@ -134,6 +135,7 @@ pub struct TorBoxClientBuilder {
     base_url: Option<Url>,
     timeout: Option<Duration>,
     custom_client: Option<ReqwestClient>,
+    max_retries: Option<u32>,
 }
 
 impl TorBoxClientBuilder {
@@ -158,6 +160,15 @@ impl TorBoxClientBuilder {
     /// Replaces the default `reqwest::Client` with a custom instance.
     pub fn reqwest_client(mut self, client: ReqwestClient) -> Self {
         self.custom_client = Some(client);
+        self
+    }
+
+    /// Sets how many times `429`, `500` and `503` answers are retried.
+    ///
+    /// The default is 3. Retries honour `Retry-After` and otherwise wait
+    /// 2s, 5s and 15s. Set to `0` to disable retries.
+    pub fn max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = Some(max_retries);
         self
     }
 
@@ -190,7 +201,8 @@ impl TorBoxClientBuilder {
             }
         };
 
-        let http = HttpClient::new(client, base_url, self.api_key, auth_header);
+        let max_retries = self.max_retries.unwrap_or(DEFAULT_MAX_RETRIES);
+        let http = HttpClient::new(client, base_url, self.api_key, auth_header, max_retries);
         Ok(TorBoxClient { http })
     }
 }
