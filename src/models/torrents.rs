@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::models::downloads::TorrentListFilters;
+use crate::models::filters::{DownloadFilters, NumberFilter, ProgressFilter};
 use crate::models::id::{FileId, QueuedId, TorrentId};
 
 fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -405,6 +407,8 @@ pub struct ListTorrentsOptions {
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+    pub filters: DownloadFilters,
+    pub torrent_filters: TorrentListFilters,
 }
 
 impl ListTorrentsOptions {
@@ -424,6 +428,53 @@ impl ListTorrentsOptions {
 
     pub fn limit(mut self, limit: u64) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// Apply the shared download filters (tags, state, progress, speed, ETA, size, files).
+    pub fn filters(mut self, filters: DownloadFilters) -> Self {
+        self.filters = filters;
+        self
+    }
+
+    /// Apply the torrent-only filters.
+    pub fn torrent_filters(mut self, filters: TorrentListFilters) -> Self {
+        self.torrent_filters = filters;
+        self
+    }
+
+    pub fn private(mut self, value: bool) -> Self {
+        self.torrent_filters = self.torrent_filters.private(value);
+        self
+    }
+
+    pub fn seed(mut self, value: bool) -> Self {
+        self.torrent_filters = self.torrent_filters.seed(value);
+        self
+    }
+
+    pub fn has_magnet(mut self, value: bool) -> Self {
+        self.torrent_filters = self.torrent_filters.has_magnet(value);
+        self
+    }
+
+    pub fn seeds(mut self, filter: NumberFilter) -> Self {
+        self.torrent_filters = self.torrent_filters.seeds(filter);
+        self
+    }
+
+    pub fn peers(mut self, filter: NumberFilter) -> Self {
+        self.torrent_filters = self.torrent_filters.peers(filter);
+        self
+    }
+
+    pub fn upload_speed(mut self, filter: NumberFilter) -> Self {
+        self.torrent_filters = self.torrent_filters.upload_speed(filter);
+        self
+    }
+
+    pub fn ratio(mut self, filter: ProgressFilter) -> Self {
+        self.torrent_filters = self.torrent_filters.ratio(filter);
         self
     }
 }

@@ -1,3 +1,6 @@
+pub mod assistant;
+pub mod downloads;
+pub mod filters;
 pub mod general;
 pub mod id;
 pub mod integrations;
@@ -6,6 +9,7 @@ pub mod queued;
 pub mod response;
 pub mod rss;
 pub mod stream;
+pub mod tags;
 pub mod torrents;
 pub mod usenet;
 pub mod user;

@@ -1,3 +1,49 @@
+# TorBox v9.4 SDK Update (`torbox-api-rs` 0.3.0)
+
+This release tracks the TorBox v9.4 API (AI update) and the new OpenAPI schema
+at <https://api.torbox.app/openapi.json>. The refreshed schema and the complete
+documentation export are checked in under `api-docs/`.
+
+## New Namespaces
+
+- `downloads` — `GET /v1/api/downloads/mylist` and `/downloads/search`, with the
+  shared `DownloadFilters` (active, cached, airlocked, has_tags, tags,
+  tag_match, download_state, progress, download_speed, eta, size, files), type
+  and per-type id filters, and offset/limit paging.
+- `tags` — `GET /tags/mytags` (returns a map keyed by tag name),
+  `PUT /tags/edittag`, `POST /tags/controltag` (`delete`).
+- `assistant` — `POST /assistant/chat` (server-sent events parsed into
+  `AssistantEvent`), `GET /assistant/usage`,
+  `GET|DELETE /assistant/conversations`, and
+  `GET|DELETE /assistant/conversations/{session_id}` with the optional `since`
+  revision cursor.
+
+## Updated Existing Endpoints
+
+- Torrent, Usenet and web-download list endpoints now accept the same filter
+  set as the unified downloads list. `ListTorrentsOptions` additionally exposes
+  the torrent-only filters (`private`, `seed`, `has_magnet`, `seeds`, `peers`,
+  `upload_speed`, `ratio`).
+- `general.changelogs_json_with` / `changelogs_rss_with` add `offset`/`limit`.
+- `user.me_with(UserProfileOptions)` adds `download_stats` and `referral`.
+- `notifications.list_with(bypass_cache)` bypasses the server cache.
+- `webdl.hosters()` now models `note`, `nsfw`, daily link/bandwidth limits,
+  `per_link_size_limit` and the hoster `regex`.
+- Web and Usenet list items model `airlocked`, `original_url`, `download_id`,
+  `server` and `cached_at`; created web downloads expose `link_list`.
+- Hugging Face, Ollama, Docker Hub, Kaggle, ModelScope and CivitAI downloads use
+  the normal web-download flow; the hoster list identifies supported links.
+
+## Quality Gates
+
+- Added mock coverage for downloads list/search, tags, assistant usage,
+  conversations, null conversation revisions and the SSE chat stream.
+- `cargo fmt --check`, `cargo check --all-targets --all-features`,
+  `cargo test --all-targets --all-features`, clippy with `-D warnings` and
+  `cargo doc --no-deps` all pass.
+
+---
+
 # TorBox Rust SDK Final Hardening Report (`torbox-api-rs`)
 
 ## Executive Summary

@@ -57,8 +57,17 @@ impl HttpClient {
     }
 
     /// Prepares a request builder with default headers and authorization.
-    pub(crate) fn prepare(&self, mut builder: RequestBuilder) -> RequestBuilder {
-        builder = builder.header(header::ACCEPT, "application/json");
+    pub(crate) fn prepare(&self, builder: RequestBuilder) -> RequestBuilder {
+        self.prepare_accept(builder, "application/json")
+    }
+
+    /// Prepares a request builder that accepts server-sent events.
+    pub(crate) fn prepare_sse(&self, builder: RequestBuilder) -> RequestBuilder {
+        self.prepare_accept(builder, "text/event-stream")
+    }
+
+    fn prepare_accept(&self, mut builder: RequestBuilder, accept: &'static str) -> RequestBuilder {
+        builder = builder.header(header::ACCEPT, accept);
         if let Some(auth_val) = &self.auth_header {
             builder = builder.header(header::AUTHORIZATION, auth_val.clone());
         }
@@ -73,6 +82,12 @@ impl HttpClient {
     pub(crate) fn post(&self, path: &str) -> Result<RequestBuilder> {
         let url = self.url(path)?;
         Ok(self.prepare(self.client.post(url)))
+    }
+
+    /// Prepares a POST request that asks the server for an SSE response.
+    pub(crate) fn post_sse(&self, path: &str) -> Result<RequestBuilder> {
+        let url = self.url(path)?;
+        Ok(self.prepare_sse(self.client.post(url)))
     }
 
     pub(crate) fn put(&self, path: &str) -> Result<RequestBuilder> {
@@ -163,6 +178,69 @@ impl HttpClient {
                 }));
             }
 
+            Err(TorBoxError::UnexpectedResponse {
+                status,
+                message: format!(
+                    "HTTP error {} with non-standard response body",
+                    status.as_u16()
+                ),
+                body: format_snippet(&bytes),
+            })
+        }
+    }
+
+    /// Executes a request and deserializes the optional `data` field of the response.
+    ///
+    /// Unlike [`execute_json`](Self::execute_json), a successful response with
+    /// `"data": null` returns `Ok(None)` instead of an error.
+    pub(crate) async fn execute_json_optional<T: DeserializeOwned>(
+        &self,
+        builder: RequestBuilder,
+    ) -> Result<Option<T>> {
+        let response = builder.send().await.map_err(TorBoxError::Transport)?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(TorBoxError::Transport)?;
+
+        if status.is_success() {
+            match serde_json::from_slice::<ApiResponse<T>>(&bytes) {
+                Ok(envelope) => {
+                    if envelope.success {
+                        Ok(envelope.data)
+                    } else {
+                        Err(TorBoxError::Api(TorBoxApiError {
+                            status,
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }))
+                    }
+                }
+                Err(parse_err) => {
+                    if let Ok(envelope) =
+                        serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+                        && !envelope.success
+                    {
+                        return Err(TorBoxError::Api(TorBoxApiError {
+                            status,
+                            error: envelope.error,
+                            detail: envelope.detail,
+                        }));
+                    }
+
+                    Err(TorBoxError::Json {
+                        source: parse_err,
+                        body: format_snippet(&bytes),
+                    })
+                }
+            }
+        } else if let Ok(envelope) =
+            serde_json::from_slice::<ApiResponse<serde_json::Value>>(&bytes)
+        {
+            Err(TorBoxError::Api(TorBoxApiError {
+                status,
+                error: envelope.error,
+                detail: envelope.detail,
+            }))
+        } else {
             Err(TorBoxError::UnexpectedResponse {
                 status,
                 message: format!(

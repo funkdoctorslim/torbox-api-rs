@@ -4,9 +4,9 @@ use std::time::Duration;
 use url::Url;
 
 use crate::api::{
-    general::General, integrations::Integrations, notifications::Notifications, queued::Queued,
-    rss::Rss, stream::Stream, torrents::Torrents, usenet::Usenet, user::User, vendors::Vendors,
-    webdl::WebDl,
+    assistant::Assistant, downloads::Downloads, general::General, integrations::Integrations,
+    notifications::Notifications, queued::Queued, rss::Rss, stream::Stream, tags::Tags,
+    torrents::Torrents, usenet::Usenet, user::User, vendors::Vendors, webdl::WebDl,
 };
 use crate::auth::ApiKey;
 use crate::error::{Result, TorBoxError};
@@ -64,6 +64,21 @@ impl TorBoxClient {
     /// Access Web Download (Debrid) operations.
     pub fn webdl(&self) -> WebDl<'_> {
         WebDl::new(&self.http)
+    }
+
+    /// Access the unified downloads routes (torrents, Usenet and web downloads).
+    pub fn downloads(&self) -> Downloads<'_> {
+        Downloads::new(&self.http)
+    }
+
+    /// Access tag management operations.
+    pub fn tags(&self) -> Tags<'_> {
+        Tags::new(&self.http)
+    }
+
+    /// Access the TorBox AI assistant.
+    pub fn assistant(&self) -> Assistant<'_> {
+        Assistant::new(&self.http)
     }
 
     /// Access Usenet download operations.

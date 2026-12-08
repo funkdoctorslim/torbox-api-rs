@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::models::filters::DownloadFilters;
 use crate::models::id::{FileId, QueuedId, WebDownloadId};
 use crate::models::torrents::TorrentFile;
 pub use crate::models::torrents::{RequestDownloadBatchOptions, RequestDownloadLink};
@@ -97,6 +98,12 @@ pub struct WebDownload {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
+    #[serde(default)]
+    pub airlocked: bool,
+    pub original_url: Option<String>,
+    pub download_id: Option<i64>,
+    pub server: Option<f64>,
+    pub cached_at: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -110,6 +117,8 @@ pub struct CreateWebDownloadResponse {
     pub hash: Option<String>,
     pub name: Option<String>,
     pub auth_id: Option<String>,
+    #[serde(default)]
+    pub link_list: Vec<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -193,11 +202,18 @@ pub struct ListWebDownloadsOptions {
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+    pub filters: DownloadFilters,
 }
 
 impl ListWebDownloadsOptions {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Apply the shared download filters (tags, state, progress, speed, ETA, size, files).
+    pub fn filters(mut self, filters: DownloadFilters) -> Self {
+        self.filters = filters;
+        self
     }
 
     pub fn bypass_cache(mut self, bypass: bool) -> Self {
@@ -315,6 +331,19 @@ pub struct HosterInfo {
     pub status: Option<bool>,
     #[serde(rename = "type")]
     pub item_type: Option<String>,
+    /// Free-form hint shown to users (supported link forms, limitations, ...).
+    pub note: Option<String>,
+    /// Whether the hoster serves adult content.
+    #[serde(default)]
+    pub nsfw: Option<bool>,
+    pub daily_link_limit: Option<i64>,
+    pub daily_link_used: Option<f64>,
+    pub daily_bandwidth_limit: Option<i64>,
+    pub daily_bandwidth_used: Option<i64>,
+    /// Maximum size of a single link in bytes, or zero/null when unlimited.
+    pub per_link_size_limit: Option<i64>,
+    /// Regex that developers can use to match links for this hoster.
+    pub regex: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }

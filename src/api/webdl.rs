@@ -35,6 +35,7 @@ impl<'a> WebDl<'a> {
             url.query_pairs_mut()
                 .append_pair("limit", &limit.to_string());
         }
+        opts.filters.append_to(&mut url);
 
         let req = self.http.get_url(url);
         self.http.execute_json(req).await

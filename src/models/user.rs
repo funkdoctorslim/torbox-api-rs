@@ -3,6 +3,59 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Options for `GET /v1/api/user/me`.
+#[derive(Debug, Clone, Default)]
+pub struct UserProfileOptions {
+    /// Include the account's settings in the response.
+    pub settings: Option<bool>,
+    /// Include aggregate download statistics in the response.
+    pub download_stats: Option<bool>,
+    /// Include referral information in the response.
+    pub referral: Option<bool>,
+}
+
+impl UserProfileOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn settings(mut self, value: bool) -> Self {
+        self.settings = Some(value);
+        self
+    }
+
+    pub fn download_stats(mut self, value: bool) -> Self {
+        self.download_stats = Some(value);
+        self
+    }
+
+    pub fn referral(mut self, value: bool) -> Self {
+        self.referral = Some(value);
+        self
+    }
+
+    /// Appends the enabled parameters to `url`.
+    ///
+    /// `false` is the server default, so it is omitted to keep request URLs stable.
+    pub fn append_to(&self, url: &mut url::Url) {
+        let enabled: Vec<&str> = [
+            ("settings", self.settings),
+            ("download_stats", self.download_stats),
+            ("referral", self.referral),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| (value == Some(true)).then_some(name))
+        .collect();
+        if enabled.is_empty() {
+            return;
+        }
+        let mut pairs = url.query_pairs_mut();
+        for name in enabled {
+            pairs.append_pair(name, "true");
+        }
+    }
+}
+
 /// Profile and account data for the authenticated TorBox user (`GET /v1/api/user/me`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserProfile {

@@ -71,3 +71,4 @@ define_id!(
     JobId,
     "A unique identifier for an asynchronous integration job (e.g. cloud upload)."
 );
+define_id!(TagId, "A unique identifier for a user tag.");

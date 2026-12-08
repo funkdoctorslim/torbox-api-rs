@@ -1,7 +1,7 @@
 use crate::error::Result;
 use crate::http::HttpClient;
 use crate::models::general::{
-    ChangelogEntry, SpeedtestFile, SpeedtestOptions, Stats, ThirtyDayStats,
+    ChangelogEntry, ChangelogOptions, SpeedtestFile, SpeedtestOptions, Stats, ThirtyDayStats,
 };
 
 /// Namespace for General API operations.
@@ -38,7 +38,18 @@ impl<'a> General<'a> {
     /// Retrieve recent service changelogs as structured JSON (`GET /v1/api/changelogs/json`).
     #[tracing::instrument(skip(self))]
     pub async fn changelogs_json(&self) -> Result<Vec<ChangelogEntry>> {
-        let req = self.http.get("changelogs/json")?;
+        self.changelogs_json_with(ChangelogOptions::new()).await
+    }
+
+    /// Retrieve a page of the JSON changelog feed (`GET /v1/api/changelogs/json`).
+    #[tracing::instrument(skip(self))]
+    pub async fn changelogs_json_with(
+        &self,
+        opts: ChangelogOptions,
+    ) -> Result<Vec<ChangelogEntry>> {
+        let mut url = self.http.url("changelogs/json")?;
+        opts.append_to(&mut url);
+        let req = self.http.get_url(url);
         self.http.execute_json(req).await
     }
 
@@ -50,7 +61,15 @@ impl<'a> General<'a> {
     /// Retrieve recent service changelogs as an RSS XML feed (`GET /v1/api/changelogs/rss`).
     #[tracing::instrument(skip(self))]
     pub async fn changelogs_rss(&self) -> Result<String> {
-        let req = self.http.get("changelogs/rss")?;
+        self.changelogs_rss_with(ChangelogOptions::new()).await
+    }
+
+    /// Retrieve a page of the RSS changelog feed (`GET /v1/api/changelogs/rss`).
+    #[tracing::instrument(skip(self))]
+    pub async fn changelogs_rss_with(&self, opts: ChangelogOptions) -> Result<String> {
+        let mut url = self.http.url("changelogs/rss")?;
+        opts.append_to(&mut url);
+        let req = self.http.get_url(url);
         self.http.execute_text(req).await
     }
 

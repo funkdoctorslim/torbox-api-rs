@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::models::filters::DownloadFilters;
 use crate::models::id::{FileId, QueuedId, UsenetId};
 use crate::models::torrents::TorrentFile;
 pub use crate::models::torrents::{RequestDownloadBatchOptions, RequestDownloadLink};
@@ -105,6 +106,11 @@ pub struct UsenetDownload {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
+    #[serde(default)]
+    pub airlocked: bool,
+    pub download_id: Option<String>,
+    pub server: Option<f64>,
+    pub cached_at: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -274,11 +280,18 @@ pub struct ListUsenetOptions {
     pub bypass_cache: Option<bool>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+    pub filters: DownloadFilters,
 }
 
 impl ListUsenetOptions {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Apply the shared download filters (tags, state, progress, speed, ETA, size, files).
+    pub fn filters(mut self, filters: DownloadFilters) -> Self {
+        self.filters = filters;
+        self
     }
 
     pub fn bypass_cache(mut self, bypass: bool) -> Self {

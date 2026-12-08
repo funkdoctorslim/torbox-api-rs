@@ -48,6 +48,43 @@ pub struct ChangelogEntry {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+/// Options for paging the JSON and RSS changelog feeds.
+#[derive(Debug, Clone, Default)]
+pub struct ChangelogOptions {
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+impl ChangelogOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Appends the configured paging parameters to `url`.
+    pub fn append_to(&self, url: &mut url::Url) {
+        if self.offset.is_none() && self.limit.is_none() {
+            return;
+        }
+        let mut pairs = url.query_pairs_mut();
+        if let Some(offset) = self.offset {
+            pairs.append_pair("offset", &offset.to_string());
+        }
+        if let Some(limit) = self.limit {
+            pairs.append_pair("limit", &limit.to_string());
+        }
+    }
+}
+
 /// Geographical coordinates for speed test servers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpeedtestCoordinates {

@@ -4,8 +4,8 @@ use crate::auth::{ApiKey, SessionToken};
 use crate::error::Result;
 use crate::http::HttpClient;
 use crate::models::user::{
-    DeviceAuthStartResponse, DeviceTokenResponse, ReferralData, UserProfile, UserSettings,
-    UserStats, UserStatsOptions, UserSubscription, UserTransaction,
+    DeviceAuthStartResponse, DeviceTokenResponse, ReferralData, UserProfile, UserProfileOptions,
+    UserSettings, UserStats, UserStatsOptions, UserSubscription, UserTransaction,
 };
 
 /// Namespace for User and Account operations.
@@ -21,10 +21,16 @@ impl<'a> User<'a> {
     /// Retrieve profile information for the authenticated user (`GET /v1/api/user/me`).
     #[tracing::instrument(skip(self))]
     pub async fn me(&self, include_settings: bool) -> Result<UserProfile> {
+        self.me_with(UserProfileOptions::new().settings(include_settings))
+            .await
+    }
+
+    /// Retrieve profile information with extra optional sections
+    /// (`GET /v1/api/user/me`).
+    #[tracing::instrument(skip(self))]
+    pub async fn me_with(&self, opts: UserProfileOptions) -> Result<UserProfile> {
         let mut url = self.http.url("user/me")?;
-        if include_settings {
-            url.query_pairs_mut().append_pair("settings", "true");
-        }
+        opts.append_to(&mut url);
         let req = self.http.get_url(url);
         self.http.execute_json(req).await
     }

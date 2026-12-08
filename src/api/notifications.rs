@@ -15,7 +15,18 @@ impl<'a> Notifications<'a> {
     /// Retrieve all notifications for the authenticated user (`GET /v1/api/notifications/mynotifications`).
     #[tracing::instrument(skip(self))]
     pub async fn list(&self) -> Result<Vec<Notification>> {
-        let req = self.http.get("notifications/mynotifications")?;
+        self.list_with(false).await
+    }
+
+    /// Retrieve all notifications, optionally bypassing the server-side cache
+    /// (`GET /v1/api/notifications/mynotifications`).
+    #[tracing::instrument(skip(self))]
+    pub async fn list_with(&self, bypass_cache: bool) -> Result<Vec<Notification>> {
+        let mut url = self.http.url("notifications/mynotifications")?;
+        if bypass_cache {
+            url.query_pairs_mut().append_pair("bypass_cache", "true");
+        }
+        let req = self.http.get_url(url);
         self.http.execute_json(req).await
     }
 

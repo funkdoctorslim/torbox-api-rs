@@ -1,6 +1,6 @@
 [package]
 name = "torbox-api-rs"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A reliable, idiomatic async Rust client library for the TorBox API"
 readme = "README.md"
@@ -15,6 +15,7 @@ thiserror = "2.0.18"
 tokio = { version = "1.52.3", features = ["time", "sync"] }
 tracing = "0.1.44"
 url = "2.5.8"
+base64 = "0.22.1"
 
 [dev-dependencies]
 mockito = "1.7.2"
