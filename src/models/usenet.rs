@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use crate::models::filters::DownloadFilters;
 use crate::models::id::{FileId, QueuedId, UsenetId};
+use crate::models::serde_helpers::{flex_f64, flex_i64, null_to_default};
 use crate::models::torrents::TorrentFile;
 pub use crate::models::torrents::{RequestDownloadBatchOptions, RequestDownloadLink};
 
@@ -77,37 +78,38 @@ pub struct UsenetDownload {
     pub id: UsenetId,
     pub auth_id: Option<String>,
     pub hash: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub size: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub active: bool,
     #[serde(default)]
     pub download_state: UsenetDownloadState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub download_speed: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub progress: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub eta: i64,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub expires_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_present: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub files: Vec<TorrentFile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_finished: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub cached: bool,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub airlocked: bool,
+    pub original_url: Option<String>,
     pub download_id: Option<String>,
     pub server: Option<f64>,
     pub cached_at: Option<String>,

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::models::filters::{DownloadFilters, NumberFilter, ProgressFilter};
+use crate::models::serde_helpers::{flex_opt_f64, flex_opt_i64, flex_u64};
 use crate::models::torrents::TorrentFile;
 
 /// The kind of a download returned by the unified downloads routes.
@@ -39,6 +40,7 @@ impl fmt::Display for DownloadType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DownloadItem {
     pub download_type: DownloadType,
+    #[serde(default, deserialize_with = "flex_u64")]
     pub id: u64,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -46,9 +48,13 @@ pub struct DownloadItem {
     pub name: String,
     pub hash: Option<String>,
     pub download_state: Option<String>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub download_speed: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub eta: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub progress: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub size: Option<i64>,
     pub active: Option<bool>,
     pub cached: Option<bool>,
@@ -57,9 +63,13 @@ pub struct DownloadItem {
     #[serde(default)]
     pub tags: Vec<String>,
     pub magnet: Option<String>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub upload_speed: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub seeds: Option<i64>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub peers: Option<i64>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub ratio: Option<f64>,
     pub private: Option<bool>,
     pub seed_torrent: Option<bool>,

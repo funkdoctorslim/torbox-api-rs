@@ -362,3 +362,90 @@ fn test_regression_secret_request_debug_does_not_leak_secrets() {
     assert!(!usenet_debug.contains("secret_token_456"));
     assert!(!usenet_debug.contains("secret_nzb_pass"));
 }
+
+#[test]
+fn test_regression_torrent_accepts_float_string_and_null_numbers() {
+    let torrent: torbox_api_rs::models::torrents::Torrent = serde_json::from_str(
+        r#"{
+            "id": 1,
+            "name": null,
+            "size": "1024",
+            "active": null,
+            "download_speed": 12.5,
+            "upload_speed": 0,
+            "eta": 1.9,
+            "progress": "0.5",
+            "ratio": 1,
+            "seeds": 2.0,
+            "peers": null,
+            "cached": null,
+            "download_present": null,
+            "download_finished": null,
+            "total_uploaded": null,
+            "total_downloaded": "5",
+            "allow_zipped": null,
+            "long_term_seeding": null,
+            "private": null,
+            "airlocked": null,
+            "files": null
+        }"#,
+    )
+    .unwrap();
+
+    assert_eq!(torrent.name, "");
+    assert_eq!(torrent.size, 1024);
+    assert_eq!(torrent.download_speed, 12);
+    assert_eq!(torrent.eta, 1);
+    assert_eq!(torrent.progress, 0.5);
+    assert_eq!(torrent.seeds, 2);
+    assert_eq!(torrent.total_downloaded, 5);
+    assert!(!torrent.active);
+    assert!(!torrent.cached);
+    assert!(!torrent.airlocked);
+    assert!(torrent.files.is_empty());
+}
+
+#[test]
+fn test_regression_web_download_keeps_error_and_tolerates_numbers() {
+    let web: torbox_api_rs::models::webdl::WebDownload = serde_json::from_str(
+        r#"{
+            "id": 7,
+            "name": null,
+            "download_speed": "3.5",
+            "error": "hoster failed",
+            "airlocked": null,
+            "size": null,
+            "files": null
+        }"#,
+    )
+    .unwrap();
+
+    assert_eq!(web.name, "");
+    assert_eq!(web.download_speed, 3);
+    assert_eq!(web.size, 0);
+    assert_eq!(web.error.as_deref(), Some("hoster failed"));
+}
+
+#[test]
+fn test_regression_user_stats_accepts_airlock_fields_and_floats() {
+    let stats: torbox_api_rs::models::user::UserStats = serde_json::from_str(
+        r#"{
+            "general": {
+                "total_downloaded": 123.0,
+                "total_uploaded": "456",
+                "ratio": 0.5,
+                "total_items_downloaded": 2,
+                "airlock_storage_limit": 322122547200,
+                "airlocked_downloads": 0
+            },
+            "bandwidth": null
+        }"#,
+    )
+    .unwrap();
+
+    let general = stats.general.unwrap();
+    assert_eq!(general.total_downloaded, Some(123));
+    assert_eq!(general.total_uploaded, Some(456));
+    assert_eq!(general.airlock_storage_limit, Some(322122547200));
+    assert_eq!(general.airlocked_downloads, Some(0));
+}

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::models::id::QueuedId;
+use crate::models::serde_helpers::null_to_default;
 
 /// Queued item category type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +30,7 @@ pub struct QueuedItem {
     pub id: QueuedId,
     pub auth_id: Option<String>,
     pub hash: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub name: String,
     #[serde(rename = "type", default)]
     pub item_type: Option<String>,

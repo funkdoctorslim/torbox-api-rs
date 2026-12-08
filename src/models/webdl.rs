@@ -5,6 +5,9 @@ use std::str::FromStr;
 
 use crate::models::filters::DownloadFilters;
 use crate::models::id::{FileId, QueuedId, WebDownloadId};
+use crate::models::serde_helpers::{
+    flex_f64, flex_i64, flex_opt_f64, flex_opt_i64, flex_opt_u64, null_to_default,
+};
 use crate::models::torrents::TorrentFile;
 pub use crate::models::torrents::{RequestDownloadBatchOptions, RequestDownloadLink};
 
@@ -69,38 +72,39 @@ pub struct WebDownload {
     pub id: WebDownloadId,
     pub auth_id: Option<String>,
     pub hash: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub size: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub active: bool,
     #[serde(default)]
     pub download_state: WebDownloadState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub download_speed: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub progress: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub eta: i64,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub expires_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_present: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub files: Vec<TorrentFile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_finished: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub cached: bool,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub airlocked: bool,
     pub original_url: Option<String>,
+    pub error: Option<String>,
     pub download_id: Option<i64>,
     pub server: Option<f64>,
     pub cached_at: Option<String>,
@@ -322,6 +326,7 @@ impl EditWebDownloadRequest {
 /// Information about a supported debrid hoster (`GET /v1/api/webdl/hosters`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HosterInfo {
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub id: Option<u64>,
     pub name: Option<String>,
     pub domains: Option<Vec<String>>,
@@ -336,11 +341,16 @@ pub struct HosterInfo {
     /// Whether the hoster serves adult content.
     #[serde(default)]
     pub nsfw: Option<bool>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub daily_link_limit: Option<i64>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub daily_link_used: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub daily_bandwidth_limit: Option<i64>,
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub daily_bandwidth_used: Option<i64>,
     /// Maximum size of a single link in bytes, or zero/null when unlimited.
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub per_link_size_limit: Option<i64>,
     /// Regex that developers can use to match links for this hoster.
     pub regex: Option<String>,

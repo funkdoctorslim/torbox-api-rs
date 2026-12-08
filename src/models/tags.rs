@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::models::id::TagId;
+use crate::models::serde_helpers::{flex_f64, flex_i64};
 
 /// A tag attached to downloads in a TorBox account.
 ///
@@ -16,9 +17,9 @@ pub struct Tag {
     pub usenet_ids: Vec<u64>,
     #[serde(default)]
     pub web_ids: Vec<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub num_downloads: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub total_size: i64,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,

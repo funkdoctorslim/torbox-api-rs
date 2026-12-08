@@ -6,14 +6,7 @@ use std::str::FromStr;
 use crate::models::downloads::TorrentListFilters;
 use crate::models::filters::{DownloadFilters, NumberFilter, ProgressFilter};
 use crate::models::id::{FileId, QueuedId, TorrentId};
-
-fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
+use crate::models::serde_helpers::{flex_f64, flex_i64, flex_opt_i64, null_to_default};
 
 /// Seeding policy options for created torrents.
 ///
@@ -135,64 +128,66 @@ pub struct TorrentFile {
 pub struct Torrent {
     pub id: TorrentId,
     pub auth_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_i64")]
     pub server: Option<i64>,
     pub hash: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub name: String,
     pub magnet: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub size: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub active: bool,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     #[serde(default)]
     pub download_state: DownloadState,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub seeds: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub peers: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub ratio: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub progress: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub download_speed: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub upload_speed: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub eta: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub torrent_file: bool,
     pub expires_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_present: bool,
     #[serde(default, deserialize_with = "null_to_default")]
     pub files: Vec<TorrentFile>,
     pub download_path: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_f64")]
     pub availability: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub download_finished: bool,
     pub tracker: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub total_uploaded: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_i64")]
     pub total_downloaded: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub cached: bool,
     pub owner: Option<String>,
     #[serde(default)]
     pub seed_torrent: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub allow_zipped: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub long_term_seeding: bool,
     pub tracker_message: Option<String>,
     pub cached_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub private: bool,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub airlocked: bool,
     #[serde(default)]
     pub alternative_hashes: Option<Vec<String>>,
     #[serde(default)]

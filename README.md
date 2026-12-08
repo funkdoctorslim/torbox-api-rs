@@ -11,6 +11,7 @@ A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) 
 
 - **Strict API Contract Alignment**: Implemented and verified directly against the authoritative TorBox OpenAPI v1 specifications.
 - **Strong Typing**: Clean domain models, typed IDs (`TorrentId`, `WebDownloadId`, `UsenetId`, `QueuedId`, `RssFeedId`, `FileId`, `JobId`, `TagId`), and strongly-typed request and response structures.
+- **Resilient Deserialization**: Numeric fields accept integers, floats, numeric strings and `null`; missing or `null` collections become empty; newer API fields are kept in `extra`.
 - **Secret Safety**: `ApiKey`, `SessionToken`, and `OAuthToken` newtypes with redacted `Debug` and `Display` implementations to prevent accidental secret leakage in logs or distributed traces.
 - **Structured Error Handling**: Deterministic `TorBoxError` and `TorBoxApiError` variants with raw response snippet capture and the API's structured `data` payload for straightforward debugging.
 - **Automatic Retries**: `429`, `500` and `503` answers are retried with `Retry-After` support or 2s/5s/15s backoff. Configurable with `TorBoxClientBuilder::max_retries`.

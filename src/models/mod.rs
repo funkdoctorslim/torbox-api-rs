@@ -8,6 +8,7 @@ pub mod notifications;
 pub mod queued;
 pub mod response;
 pub mod rss;
+pub(crate) mod serde_helpers;
 pub mod stream;
 pub mod tags;
 pub mod torrents;

@@ -1,22 +1,24 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::models::serde_helpers::flex_opt_u64;
+
 /// Global platform statistics (`GET /v1/api/stats`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_users: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_servers: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub active_torrents: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub active_webdownloads: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub active_usenetdownloads: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_downloaded: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_uploaded: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -25,11 +27,11 @@ pub struct Stats {
 /// 30-day platform statistics summary (`GET /v1/api/stats/30days`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThirtyDayStats {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_downloaded: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_uploaded: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_torrents: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,

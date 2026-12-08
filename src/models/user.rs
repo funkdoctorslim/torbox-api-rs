@@ -1,4 +1,5 @@
 use crate::auth::ApiKey;
+use crate::models::serde_helpers::{flex_opt_f64, flex_opt_u32, flex_opt_u64};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -59,16 +60,24 @@ impl UserProfileOptions {
 /// Profile and account data for the authenticated TorBox user (`GET /v1/api/user/me`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserProfile {
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub id: Option<u64>,
     pub auth_id: Option<String>,
     pub email: Option<String>,
     pub base_email: Option<String>,
+    #[serde(default, deserialize_with = "flex_opt_u32")]
     pub plan: Option<u32>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_bytes_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_bytes_uploaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub torrents_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub web_downloads_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub usenet_downloads_downloaded: Option<u64>,
     pub is_subscribed: Option<bool>,
     pub premium_expires_at: Option<String>,
@@ -76,8 +85,11 @@ pub struct UserProfile {
     pub customer: Option<String>,
     pub user_referral: Option<String>,
     pub is_vendor: Option<bool>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub vendor_id: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub purchases_referred: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub additional_concurrent_slots: Option<u64>,
     pub long_term_seeding: Option<bool>,
     pub long_term_storage: Option<bool>,
@@ -205,10 +217,18 @@ pub struct UserStats {
 /// General summary stats within [`UserStats`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserGeneralStats {
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_uploaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_f64")]
     pub ratio: Option<f64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub total_items_downloaded: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
+    pub airlock_storage_limit: Option<u64>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
+    pub airlocked_downloads: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -217,6 +237,7 @@ pub struct UserGeneralStats {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserBandwidthStats {
     pub date: Option<String>,
+    #[serde(default, deserialize_with = "flex_opt_u64")]
     pub bytes_downloaded: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
