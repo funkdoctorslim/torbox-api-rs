@@ -297,7 +297,10 @@ impl<'a> Torrents<'a> {
                 form = form.text("magnet", magnet);
             }
             TorrentInfoSource::File { name, bytes } => {
-                let part = multipart::Part::bytes(bytes).file_name(name);
+                let part = multipart::Part::bytes(bytes)
+                    .file_name(name)
+                    .mime_str("application/octet-stream")
+                    .expect("valid mime type");
                 form = form.part("file", part);
             }
         }
@@ -324,7 +327,10 @@ fn build_torrent_form(req: CreateTorrentRequest) -> multipart::Form {
             form = form.text("magnet", magnet);
         }
         TorrentSource::File { name, bytes } => {
-            let part = multipart::Part::bytes(bytes).file_name(name);
+            let part = multipart::Part::bytes(bytes)
+                .file_name(name)
+                .mime_str("application/octet-stream")
+                .expect("valid mime type");
             form = form.part("file", part);
         }
     }
