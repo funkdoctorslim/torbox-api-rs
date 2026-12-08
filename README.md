@@ -14,7 +14,7 @@ A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) 
 - **Resilient Deserialization**: Numeric fields accept integers, floats, numeric strings and `null`; missing or `null` collections become empty; newer API fields are kept in `extra`.
 - **Secret Safety**: `ApiKey`, `SessionToken`, and `OAuthToken` newtypes with redacted `Debug` and `Display` implementations to prevent accidental secret leakage in logs or distributed traces.
 - **Structured Error Handling**: Deterministic `TorBoxError` and `TorBoxApiError` variants with raw response snippet capture and the API's structured `data` payload for straightforward debugging.
-- **Automatic Retries**: `429`, `500` and `503` answers are retried with `Retry-After` support or 2s/5s/15s backoff. Configurable with `TorBoxClientBuilder::max_retries`.
+- **Automatic Retries**: `429`, `500`, `502`, `503`, `504` and the Cloudflare `520`-`524` range are retried with `Retry-After` support or 2s/5s/15s jittered backoff. Read-only requests are also re-sent after a transport failure (dropped connection, timeout, truncated body); mutating ones never are. Configurable with `TorBoxClientBuilder::max_retries`.
 - **Modular Namespaces**: Clean domain-driven namespaces matching TorBox API endpoints:
   - `general` — Server operational statistics, uptime root status, 30-day stats, paged changelogs (JSON/RSS), speed test endpoints.
   - `user` — User profile, settings, bandwidth usage, subscriptions, billing transactions, invoice PDFs, device auth flow.
@@ -200,9 +200,23 @@ while let Some(event) = chat.next_event().await? {
 
 ## Retries
 
-The client retries `429`, `500` and `503` responses three times by default. It waits for the
-`Retry-After` header when present, otherwise 2s, 5s and 15s. Requests with non-cloneable bodies
-(streamed multipart uploads) are sent once and never retried.
+The client retries transient failures three times by default and waits for the `Retry-After`
+header when present, otherwise 2s, 5s and 15s with jitter.
+
+Two kinds of failure are retried:
+
+- **Status answers** — `429`, `500`, `502`, `503`, `504` and Cloudflare's `520`-`524`, for every
+  method. A rate-limited or gateway-failed request was not processed, so replaying it is safe.
+- **Transport failures** — a dropped connection, a timed-out attempt, or a body truncated by the
+  peer. These are only replayed for read-only requests (`GET` and `DELETE`), because a transport
+  failure leaves the outcome unknown: the server may already have applied a mutation.
+
+Deterministic failures are never retried: request building, redirect handling, payload decoding and
+TLS problems (expired certificate, hostname mismatch) all fail identically on a second attempt.
+
+Requests with non-cloneable bodies (streamed multipart uploads) are sent once and never retried.
+A short `connect_timeout` (default 10s) keeps a dead host from burning the full request timeout on
+every attempt.
 
 ```rust,no_run
 use std::time::Duration;

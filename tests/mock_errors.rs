@@ -178,6 +178,8 @@ async fn test_error_500_html_response() {
     let client = TorBoxClient::builder()
         .base_url(url.as_str())
         .unwrap()
+        // 502 is retryable, but this test covers HTML error bodies, not retries.
+        .max_retries(0)
         .build()
         .unwrap();
 

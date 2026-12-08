@@ -14,6 +14,7 @@ use crate::http::HttpClient;
 
 const DEFAULT_BASE_URL: &str = "https://api.torbox.app/v1/api/";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MAX_RETRIES: u32 = 3;
 
 /// The primary client for interacting with the TorBox HTTP API.
@@ -134,6 +135,7 @@ pub struct TorBoxClientBuilder {
     api_key: Option<ApiKey>,
     base_url: Option<Url>,
     timeout: Option<Duration>,
+    connect_timeout: Option<Duration>,
     custom_client: Option<ReqwestClient>,
     max_retries: Option<u32>,
 }
@@ -152,8 +154,21 @@ impl TorBoxClientBuilder {
     }
 
     /// Sets a request timeout duration. Defaults to 30 seconds.
+    ///
+    /// The timeout applies to a single attempt, so a request that exhausts its
+    /// retries can take up to `timeout * (max_retries + 1)` plus backoff.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
+        self
+    }
+
+    /// Sets how long to wait for the TCP/TLS connection to a TorBox host.
+    ///
+    /// Defaults to 10 seconds. A short connect timeout matters because failed
+    /// connections are retried: without it, an unroutable host would burn the
+    /// full request timeout on every attempt.
+    pub fn connect_timeout(mut self, connect_timeout: Duration) -> Self {
+        self.connect_timeout = Some(connect_timeout);
         self
     }
 
@@ -163,10 +178,15 @@ impl TorBoxClientBuilder {
         self
     }
 
-    /// Sets how many times `429`, `500` and `503` answers are retried.
+    /// Sets how many times a transient failure is retried.
     ///
-    /// The default is 3. Retries honour `Retry-After` and otherwise wait
-    /// 2s, 5s and 15s. Set to `0` to disable retries.
+    /// The default is 3. Retried answers are `429`, `500`, `502`, `503`, `504`
+    /// and the Cloudflare `520`-`524` range; retries honour `Retry-After` and
+    /// otherwise wait 2s, 5s and 15s with jitter. Read-only requests (GET and
+    /// DELETE) are also re-sent after a transport failure such as a dropped
+    /// connection or a timed-out attempt. Mutating requests are never replayed
+    /// after a transport failure, because the server may already have applied
+    /// them. Set to `0` to disable retries.
     pub fn max_retries(mut self, max_retries: u32) -> Self {
         self.max_retries = Some(max_retries);
         self
@@ -193,9 +213,11 @@ impl TorBoxClientBuilder {
             Some(c) => c,
             None => {
                 let timeout = self.timeout.unwrap_or(DEFAULT_TIMEOUT);
+                let connect_timeout = self.connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
                 ReqwestClient::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(timeout)
+                    .connect_timeout(connect_timeout)
                     .build()
                     .map_err(TorBoxError::Transport)?
             }
