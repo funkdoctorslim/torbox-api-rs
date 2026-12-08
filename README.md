@@ -251,6 +251,14 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps
 ```
 
+The OpenAPI coverage check compares the routes implemented in `src/api` with
+`https://api.torbox.app/openapi.json`. It needs network access and runs in its
+own workflow:
+
+```bash
+cargo test --test openapi_coverage -- --ignored --nocapture
+```
+
 ---
 
 ## License
