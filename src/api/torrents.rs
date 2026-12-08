@@ -7,7 +7,8 @@ use crate::models::id::{FileId, TorrentId};
 use crate::models::torrents::{
     CreateTorrentRequest, CreateTorrentResponse, EditTorrentRequest, ListTorrentsOptions,
     RequestDownloadBatchOptions, RequestDownloadLink, RequestDownloadOptions, Torrent,
-    TorrentAction, TorrentControlTarget, TorrentInfo, TorrentSource,
+    TorrentAction, TorrentControlTarget, TorrentInfo, TorrentInfoRequest, TorrentInfoSource,
+    TorrentSource,
 };
 
 /// Namespace for Torrent operations.
@@ -277,6 +278,41 @@ impl<'a> Torrents<'a> {
 
         let req = self.http.get_url(url);
         self.http.execute_json(req).await
+    }
+
+    /// Retrieve torrent metadata and peer information from a hash, magnet or
+    /// `.torrent` file (`POST /v1/api/torrents/torrentinfo`).
+    #[tracing::instrument(skip(self, req))]
+    pub async fn info_post(&self, req: TorrentInfoRequest) -> Result<TorrentInfo> {
+        let source = req.source.ok_or_else(|| {
+            TorBoxError::Config("torrent info requires one of hash, magnet or file".to_string())
+        })?;
+
+        let mut form = multipart::Form::new();
+        match source {
+            TorrentInfoSource::Hash(hash) => {
+                form = form.text("hash", hash);
+            }
+            TorrentInfoSource::Magnet(magnet) => {
+                form = form.text("magnet", magnet);
+            }
+            TorrentInfoSource::File { name, bytes } => {
+                let part = multipart::Part::bytes(bytes).file_name(name);
+                form = form.part("file", part);
+            }
+        }
+        if let Some(timeout) = req.timeout {
+            form = form.text("timeout", timeout.to_string());
+        }
+        if let Some(use_cache_lookup) = req.use_cache_lookup {
+            form = form.text("use_cache_lookup", use_cache_lookup.to_string());
+        }
+        if let Some(peers_only) = req.peers_only {
+            form = form.text("peers_only", peers_only.to_string());
+        }
+
+        let http_req = self.http.post("torrents/torrentinfo")?.multipart(form);
+        self.http.execute_json(http_req).await
     }
 }
 

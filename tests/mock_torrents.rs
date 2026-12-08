@@ -1,9 +1,9 @@
-use mockito::Server;
+use mockito::{Matcher, Server};
 use torbox_api_rs::TorBoxClient;
 use torbox_api_rs::models::id::{FileId, TorrentId};
 use torbox_api_rs::models::torrents::{
     CreateTorrentRequest, EditTorrentRequest, ListTorrentsOptions, RequestDownloadOptions,
-    SeedPolicy, TorrentAction, TorrentControlTarget,
+    SeedPolicy, TorrentAction, TorrentControlTarget, TorrentInfoRequest,
 };
 
 #[tokio::test]
@@ -211,12 +211,12 @@ async fn test_torrent_control_and_delete() {
     let mut server = Server::new_async().await;
     let url = format!("{}/v1/api/", server.url());
 
-    let mock_pause = server
+    let mock_stop_seeding = server
         .mock("POST", "/v1/api/torrents/controltorrent")
-        .match_body(r#"{"torrent_id":42,"operation":"pause"}"#)
+        .match_body(r#"{"torrent_id":42,"operation":"stop_seeding"}"#)
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"success":true,"detail":"Paused"}"#)
+        .with_body(r#"{"success":true,"detail":"Stopped seeding"}"#)
         .create_async()
         .await;
 
@@ -240,7 +240,7 @@ async fn test_torrent_control_and_delete() {
         .torrents()
         .control(
             TorrentControlTarget::Id(TorrentId(42)),
-            TorrentAction::Pause,
+            TorrentAction::StopSeeding,
         )
         .await
         .unwrap();
@@ -250,7 +250,7 @@ async fn test_torrent_control_and_delete() {
         .await
         .unwrap();
 
-    mock_pause.assert_async().await;
+    mock_stop_seeding.assert_async().await;
     mock_del_all.assert_async().await;
 }
 
@@ -514,4 +514,44 @@ async fn test_torrent_info_and_edit() {
 
     mock_info.assert_async().await;
     mock_edit.assert_async().await;
+}
+
+#[tokio::test]
+async fn test_torrent_info_from_magnet_with_peers_only() {
+    let mut server = Server::new_async().await;
+    let url = format!("{}/v1/api/", server.url());
+
+    let mock_info = server
+        .mock("POST", "/v1/api/torrents/torrentinfo")
+        .match_header(
+            "content-type",
+            Matcher::Regex("multipart/form-data".to_string()),
+        )
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"success":true,"detail":"Retrieved info","data":{"name":"Ubuntu ISO","hash":"abcdef123456","seeds":10,"peers":2}}"#,
+        )
+        .create_async()
+        .await;
+
+    let client = TorBoxClient::builder()
+        .api_key("test_key")
+        .base_url(url.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let info = client
+        .torrents()
+        .info_post(
+            TorrentInfoRequest::magnet("magnet:?xt=urn:btih:abcdef123456")
+                .peers_only(true)
+                .use_cache_lookup(true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info.name.as_deref(), Some("Ubuntu ISO"));
+    assert_eq!(info.seeds, Some(10));
+    mock_info.assert_async().await;
 }

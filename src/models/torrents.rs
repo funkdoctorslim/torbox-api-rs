@@ -308,10 +308,10 @@ impl CreateTorrentRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TorrentAction {
-    Pause,
     Resume,
     Delete,
     Reannounce,
+    StopSeeding,
 }
 
 /// Target of a control operation (single torrent or all torrents).
@@ -537,6 +537,76 @@ pub struct TorrentInfo {
     pub files: Option<Vec<TorrentInfoFile>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Where a torrent inspection request gets its torrent metadata from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TorrentInfoSource {
+    /// A torrent info hash.
+    Hash(String),
+    /// A magnet URI.
+    Magnet(String),
+    /// Raw `.torrent` file bytes.
+    File { name: String, bytes: Vec<u8> },
+}
+
+/// Options for `POST /v1/api/torrents/torrentinfo`.
+///
+/// Use exactly one of [`hash`](Self::hash), [`magnet`](Self::magnet) or
+/// [`file`](Self::file).
+#[derive(Debug, Clone, Default)]
+pub struct TorrentInfoRequest {
+    pub source: Option<TorrentInfoSource>,
+    pub timeout: Option<u64>,
+    pub use_cache_lookup: Option<bool>,
+    pub peers_only: Option<bool>,
+}
+
+impl TorrentInfoRequest {
+    /// Inspect a torrent by info hash.
+    pub fn hash(hash: impl Into<String>) -> Self {
+        Self {
+            source: Some(TorrentInfoSource::Hash(hash.into())),
+            ..Self::default()
+        }
+    }
+
+    /// Inspect a torrent from a magnet URI.
+    pub fn magnet(magnet: impl Into<String>) -> Self {
+        Self {
+            source: Some(TorrentInfoSource::Magnet(magnet.into())),
+            ..Self::default()
+        }
+    }
+
+    /// Inspect a torrent from raw `.torrent` file bytes.
+    pub fn file(name: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            source: Some(TorrentInfoSource::File {
+                name: name.into(),
+                bytes: bytes.into(),
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Set the metadata lookup timeout in seconds.
+    pub fn timeout(mut self, timeout: u64) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Reuse a recently cached metadata lookup.
+    pub fn use_cache_lookup(mut self, use_cache_lookup: bool) -> Self {
+        self.use_cache_lookup = Some(use_cache_lookup);
+        self
+    }
+
+    /// Return only seed and peer counts.
+    pub fn peers_only(mut self, peers_only: bool) -> Self {
+        self.peers_only = Some(peers_only);
+        self
+    }
 }
 
 /// A file item in [`TorrentInfo`].

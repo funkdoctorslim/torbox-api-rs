@@ -17,7 +17,7 @@ A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) 
 - **Modular Namespaces**: Clean domain-driven namespaces matching TorBox API endpoints:
   - `general` — Server operational statistics, uptime root status, 30-day stats, paged changelogs (JSON/RSS), speed test endpoints.
   - `user` — User profile, settings, bandwidth usage, subscriptions, billing transactions, invoice PDFs, device auth flow.
-  - `torrents` — Torrent creation (magnet or file), async creation, lifecycle controls, list/get, cached checks, single and batch download-link requests, file info, metadata export (magnet & raw `.torrent` file), magnet-to-file conversion.
+  - `torrents` — Torrent creation (magnet or file), async creation, lifecycle controls (resume, reannounce, stop seeding, delete), list/get, cached checks, single and batch download-link requests, torrent metadata from a hash/magnet/`.torrent` file (GET and POST), metadata export (magnet & raw `.torrent` file), magnet-to-file conversion.
   - `webdl` — Debrid web download creation (form-urlencoded), async creation, controls, single and batch link requests, hoster list with limits/NSFW/regex metadata (including Hugging Face, Ollama, Docker Hub, Kaggle, ModelScope and CivitAI), cache checks.
   - `usenet` — Usenet NZB creation (multipart), async creation, controls, single and batch link requests, cache checks, news server / provider account info & password reset.
   - `queued` — Queue management, inspection, starting/deleting queued downloads.
