@@ -3,7 +3,6 @@
 A fast, reliable, type-safe async Rust SDK for the [TorBox](https://torbox.app) HTTP API (v1).
 
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](#license)
-[![CI](https://github.com/funkdoctorslim/torbox-api-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/funkdoctorslim/torbox-api-rs/actions)
 
 ---
 
@@ -266,8 +265,8 @@ cargo doc --no-deps
 ```
 
 The OpenAPI coverage check compares the routes implemented in `src/api` with
-`https://api.torbox.app/openapi.json`. It needs network access and runs in its
-own workflow:
+`https://api.torbox.app/openapi.json`. It needs network access, so run it
+yourself rather than on a schedule:
 
 ```bash
 cargo test --test openapi_coverage -- --ignored --nocapture
